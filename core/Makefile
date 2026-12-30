@@ -16,34 +16,39 @@ CFLAGS += -Isrc/port -Isrc/engine -Isrc/engine/oe1 -Isrc/third_party \
 $(filter $(BUILD_DIR)/src/engine/%,$(OBJS)): CFLAGS += -w -Wno-error=incompatible-pointer-types -fno-strict-aliasing
 $(BUILD_DIR)/src/port/n64_bar.o: CFLAGS += -Wno-unused-function
 
-all: oe1.z64
+# The ROM itself is packed by ../app/build_rom.py from the user's own game files.
+all: engine
+.PHONY: all engine test selftest clean
 
-# make SCRIPT=file BUILD_DIR=build-script: scripted test build, see main.c.
+# make SCRIPT=1 BUILD_DIR=build-script engine: scripted test build, see main.c
+# (pack it with build_rom.py --engine-dir core/build-script --script FILE).
 ifneq ($(SCRIPT),)
 CFLAGS += -DOE_SCRIPT
 endif
 
-# With the user's own game files in data/, tools/prepare_data.py checks them and
-# fills filesystem/. Without them the ROM still builds, and says what is missing.
-GAME = $(wildcard data/orcsandelves.bar data/orcsandelves.mod)
-STAMP = $(BUILD_DIR)/data.stamp
+# Engine-only build: build/oe1.elf.stripped + build/oe1.elf.sym, without any
+# game data. n64.mk sets the N64 toolchain only for %.z64 targets, so the same
+# assignments are repeated here.
+engine: CC=$(N64_CC)
+engine: CXX=$(N64_CXX)
+engine: AS=$(N64_AS)
+engine: LD=$(N64_LD)
+engine: CFLAGS+=$(N64_CFLAGS)
+engine: CXXFLAGS+=$(N64_CXXFLAGS)
+engine: ASFLAGS+=$(N64_ASFLAGS)
+engine: RSPASFLAGS+=$(N64_RSPASFLAGS)
+engine: LDFLAGS+=$(N64_LDFLAGS)
+engine: $(BUILD_DIR)/oe1.elf.stripped $(BUILD_DIR)/oe1.elf.sym
 
-$(BUILD_DIR)/pmd2wav: tools/pmd2wav.c src/engine/pmd.c src/engine/qcelp.c
-	@mkdir -p $(dir $@)
-	$(HOSTCC) -O2 -w -Isrc/engine -o $@ $^ -lm
-HOSTCC ?= cc
-
-$(STAMP): $(GAME) $(SCRIPT) tools/prepare_data.py $(BUILD_DIR)/pmd2wav
-	@mkdir -p filesystem $(BUILD_DIR)/wav
-	python3 tools/prepare_data.py data filesystem $(BUILD_DIR)
-	@if ls $(BUILD_DIR)/wav/*.wav >/dev/null 2>&1; then \
-	  mkdir -p filesystem/snd && $(N64_AUDIOCONV) --wav-compress 1 -o filesystem/snd $(BUILD_DIR)/wav; fi
-	@rm -f filesystem/script.txt; if [ -n "$(SCRIPT)" ]; then cp $(SCRIPT) filesystem/script.txt; fi
-	@touch $@
-
-$(BUILD_DIR)/oe1.dfs: $(STAMP)
 $(BUILD_DIR)/oe1.elf: $(OBJS)
-oe1.z64: $(BUILD_DIR)/oe1.dfs
+
+$(BUILD_DIR)/oe1.elf.sym: $(BUILD_DIR)/oe1.elf
+	$(N64_SYM) $< $@
+
+$(BUILD_DIR)/oe1.elf.stripped: $(BUILD_DIR)/oe1.elf
+	cp $< $@
+	$(N64_STRIP) -s $@
+	$(N64_ELFCOMPRESS) -o $(dir $@) -c $(N64_ROM_ELFCOMPRESS) $@
 
 # Port-layer test ROM with synthetic data (no game files needed).
 selftest: selftest.z64
@@ -61,7 +66,6 @@ test:
 	sh tests/run.sh
 
 clean:
-	rm -rf $(BUILD_DIR) filesystem *.z64
+	rm -rf $(BUILD_DIR) *.z64
 
-.PHONY: all test selftest clean
 -include $(OBJS:.o=.d)

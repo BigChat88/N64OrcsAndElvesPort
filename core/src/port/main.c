@@ -14,7 +14,7 @@
 #define MAX_CATCH_UP 4 /* ticks per drawn frame when drawing is slow */
 
 #ifdef OE_SCRIPT
-/* Test builds (make SCRIPT=file): play "ms key" lines from rom:/script.txt, where
+/* Test builds (make SCRIPT=1): play "ms key" lines from rom:/script.txt, where
  * key is an AVK code in hex, "map N" loads a map, "sram" re-reads the save,
  * "god" makes the player invulnerable, "shot" pauses for a picture. */
 #include <malloc.h>
@@ -92,7 +92,7 @@ int main(void)
 	if (r == -1 || r == -2)
 		N64_fatal("GAME DATA NOT FOUND",
 		          "This ROM was built without the\ngame files.\n\n"
-		          "Put your orcsandelves.bar and\norcsandelves.mod in data/ and run\nmake again. See README.md.");
+		          "Put your game zip in input/ and\nbuild it with app/build_rom.py.");
 	if (r != 0)
 		N64_fatal("STARTUP FAILED", "Out of memory.");
 	Save_init();

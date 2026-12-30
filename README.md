@@ -20,33 +20,30 @@ a real console or flashcart.
 The Vita port's remastered lighting is left out: it needs about 19 MB of RAM.
 Orcs & Elves II is not included yet.
 
-## Requirements
+## What you need
 
-- Expansion Pak (8 MB).
-- A cartridge or emulator with 32 KB SRAM saves. The ROM header asks for it.
-- To build: [libdragon](https://github.com/n64brew/libdragon), `preview` branch,
-  with `N64_INST` set; Python 3; a C compiler for the PC.
-
-## Building
-
-Put these two files in `data/`:
+- An Expansion Pak (8 MB), and a cartridge or emulator with 32 KB SRAM saves.
+- **Python 3.8+**.
+- **Your own copy of the game**, the BREW release. It must contain:
 
 | File | Bytes | CRC32 |
 |---|---:|---|
 | `orcsandelves.bar` | 2099797 | `063544a5` |
 | `orcsandelves.mod` | 198280 | `ac062b45` |
 
-```sh
-make            # oe1.z64
-make test       # tests on the PC
-make SCRIPT=file BUILD_DIR=build-script   # scripted test build, see src/port/main.c
-make selftest   # selftest.z64: tests the port on a console, no game data needed
-```
+## How to build the ROM
 
-The build checks the files and decodes the QCELP sounds on the PC. Without them
-the ROM still builds, but it only shows a notice.
+1. Download `N64OrcsAndElvesPort-<version>.zip` from
+   [Releases](https://github.com/BigChat88/N64OrcsAndElvesPort/releases) and unzip it.
+   It has the compiled engine and the Windows tools.
+2. Put your game zip (or the two files) in `input/`.
+3. Run the builder:
+   - **Windows:** double-click `build.cmd`.
+   - **Linux / macOS:** run `app/vendor/bin/build-tools.sh` once, then
+     `python3 app/build_rom.py`.
+4. Your ROM is `output/oe1.z64`.
 
-**Do not share a ROM built with your game files:** it contains the game.
+**Do not share that ROM:** it contains the game.
 
 ## Controls
 
@@ -63,11 +60,17 @@ the ROM still builds, but it only shows a notice.
 
 ## Layout
 
-- `src/engine/`: the upstream engine. The first commit is an unmodified copy, so
-  `git diff` against it shows every change. N64 changes are under `OE_N64`.
-- `src/port/`: the console side (display, controller, sound, saves, ROM archive).
-- `tools/`: PC tools used by the build.
-- `tests/`: PC tests and the self-test ROM.
+- `app/`: the ROM builder. See [app/README.md](app/README.md).
+- `core/`: the engine and the N64 code. See [core/README.md](core/README.md).
+- `input/`, `output/`: your game goes in, your ROM comes out. Git ignores both.
+- `VERSION`: the version number of the next release.
+
+## Releases
+
+Every push to `main` runs `.github/workflows/release.yml`: it builds the engine
+and the Windows tools, and publishes them as release `v<VERSION>`. Change
+`VERSION` to start a new release; without a change, the push updates the
+current one. No game data is involved.
 
 ## License
 

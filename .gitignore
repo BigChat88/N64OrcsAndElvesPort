@@ -1,9 +1,22 @@
-/build*/
-/filesystem/
+# --- build output ---
+core/build*/
+core/filesystem/
+output/*
+!output/README.md
 *.z64
-# Copyrighted game files: never commit them.
-/data/*
-!/data/README.md
+*.elf
+*.elf.stripped
+*.sym
+*.dfs
+*.exe
+app/vendor/bin/*
+!app/vendor/bin/README.md
+!app/vendor/bin/build-tools.sh
+__pycache__/
+*.pyc
+
+# --- copyrighted game data: never commit ---
+input/*
+!input/README.md
 *.bar
 *.mod
-__pycache__/

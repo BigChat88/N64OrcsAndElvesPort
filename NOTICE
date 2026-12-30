@@ -1,16 +1,18 @@
 Orcs & Elves N64 Port is licensed under GPL-3.0 (see LICENSE).
 
-* Engine (src/engine/)
+* Engine (core/src/engine/)
     sweetpalma/orcs-and-elves-vita, commit 3c2f2696a8c762f112f70f0ae821fba1c94ea339. GPL-3.0.
     That project builds on new-thegrex-source/OEII_BREW_SymbianPort (engine
     reconstruction credited to George Gorzhiyev, ygorz/oe2-re) and
     PilotOfAsuka/orcs-elves-ii-remastered.
-* miniz (src/third_party/miniz.h)
+* miniz (core/src/third_party/miniz.h)
     Rich Geldreich et al. MIT / public domain. Copied from
     BigChat88/N64DoomRPGPort, with its SDL calls replaced by the C library.
 * The two-pixels-at-once RGB565 conversion and the SRAM approach follow
     BigChat88/N64DoomRPGPort. GPL-3.0.
-* libdragon: linked, not included. Unlicense.
+* libdragon (core/libdragon/, submodule): n64brew/libdragon. Unlicense.
+* The project layout, release workflow and build-tools.sh are adapted from
+    BigChat88/N64DoomRPGPort. GPL-3.0.
 
 Orcs & Elves is the property of id Software / Fountainhead Entertainment /
 Electronic Arts. No game data is distributed here.
