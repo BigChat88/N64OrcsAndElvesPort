@@ -104,6 +104,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }} # else a new tag goes to the default branch
           name: N64OrcsAndElvesPort ${{ steps.ver.outputs.version }}
           prerelease: true
           fail_on_unmatched_files: true

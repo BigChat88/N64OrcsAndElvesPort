@@ -14,10 +14,10 @@ static int fails;
 static uint8_t sram[SAVE_SRAM_SIZE];
 static int sramWorks = 1;
 void SaveHw_read(uint8_t *b) { memcpy(b, sram, sizeof(sram)); }
-int SaveHw_write(const uint8_t *b)
+int SaveHw_write(const uint8_t *b, int at, int size)
 {
 	if (sramWorks)
-		memcpy(sram, b, sizeof(sram));
+		memcpy(sram + at, b, (size_t)size);
 	return sramWorks;
 }
 
@@ -78,6 +78,15 @@ static void put(const char *name, int mode, int at, const void *d, int n)
 	IFILE_Release(f);
 }
 
+static int first(const char *name)
+{
+	char c = 0;
+	IFile *f = IFILEMGR_OpenFile(IFILEMGR_Get(), name, _OFM_READ);
+	IFILE_Read(f, &c, 1);
+	IFILE_Release(f);
+	return c;
+}
+
 static void test_files(void)
 {
 	IFileMgr *m = IFILEMGR_Get();
@@ -95,6 +104,8 @@ static void test_files(void)
 	put("SaveData", _OFM_READWRITE, 35000, "END", 3); /* the gap reads as zeros */
 	put("testfile0", _OFM_CREATE, 0, "t", 1);
 
+	CHECK(Save_flush() == 1);
+	CHECK(Save_flush() == 0); /* once per save */
 	Save_init(); /* power cycle */
 	CHECK(IFILEMGR_Test(m, "testfile0") == EFILENOEXISTS);
 	f = IFILEMGR_OpenFile(m, "Config", _OFM_READ);
@@ -111,13 +122,58 @@ static void test_files(void)
 	for (size_t i = 0; i < sizeof(noise); i++)
 		noise[i] = (uint8_t)(rand() | 1);
 	put("SaveData", _OFM_READWRITE, 0, noise, sizeof(noise));
+	CHECK(Save_flush() == -1);
 	Save_init();
 	f = IFILEMGR_OpenFile(m, "SaveData", _OFM_READ);
 	CHECK(f && IFILE_Size(f) == 35003);
 	IFILE_Release(f);
 
+	/* power lost while writing: whichever half it was, the save before is there */
+	for (int i = 0; i < 6; i++) {
+		uint8_t before[SAVE_SRAM_SIZE];
+		char v = (char)('a' + i);
+		memcpy(before, sram, sizeof(sram));
+		put("Config", _OFM_READWRITE, 0, &v, 1);
+		CHECK(Save_flush() == 1);
+		for (int cut = 1; cut < SAVE_SRAM_SIZE / 2; cut += 997) {
+			uint8_t after[SAVE_SRAM_SIZE];
+			int at = memcmp(before, sram, SAVE_SRAM_SIZE / 2) ? 0 : SAVE_SRAM_SIZE / 2;
+			memcpy(after, sram, sizeof(sram));
+			memcpy(sram, before, sizeof(sram));
+			memcpy(sram + at, after + at, (size_t)cut);
+			Save_init();
+			CHECK(first("Config") == v || first("Config") == (i ? v - 1 : 'h'));
+			memcpy(sram, after, sizeof(sram));
+		}
+		Save_init();
+		CHECK(first("Config") == v);
+	}
+	CHECK(IFILEMGR_Remove(m, "Config") == SUCCESS && Save_flush() == 1);
+	Save_init();
+	CHECK(IFILEMGR_Test(m, "Config") == EFILENOEXISTS);
+
+	/* more than half of the SRAM: one image, the format of 0.3.0; then small again */
+	put("Config", _OFM_CREATE, 0, "big", 3);
+	IFILEMGR_Remove(m, "SaveData");
+	put("SaveData", _OFM_CREATE, 0, noise, 20000);
+	CHECK(Save_flush() == 1 && !memcmp(sram, "OEN64SV1", 8));
+	Save_init();
+	CHECK(first("Config") == 'b' && IFILEMGR_Test(m, "SaveData") == SUCCESS);
+	IFILEMGR_Remove(m, "SaveData");
+	put("SaveData", _OFM_CREATE, 0, "small", 5);
+	put("Config", _OFM_READWRITE, 0, "s", 1);
+	CHECK(Save_flush() == 1);
+	Save_init();
+	CHECK(first("Config") == 's' && first("SaveData") == 's');
+
+	sramWorks = 0;
+	put("Config", _OFM_READWRITE, 0, "x", 1);
+	CHECK(Save_flush() == -1);
+	sramWorks = 1;
+
 	/* damaged SRAM is ignored */
 	sram[40] ^= 1;
+	sram[SAVE_SRAM_SIZE / 2 + 40] ^= 1;
 	Save_init();
 	CHECK(IFILEMGR_Test(m, "Config") == EFILENOEXISTS);
 }

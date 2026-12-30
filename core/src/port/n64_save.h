@@ -14,7 +14,9 @@ int Save_unpack(const uint8_t *src, int len, uint8_t *dst, int n);
 
 /* Backend, implemented over SRAM on the console and in memory in the tests. */
 void SaveHw_read(uint8_t *buf);        /* SAVE_SRAM_SIZE bytes */
-int SaveHw_write(const uint8_t *buf);  /* 1 if it reads back identical */
+int SaveHw_write(const uint8_t *buf, int at, int size); /* 1 if it reads back identical */
 
-void Save_init(void);
+void Save_init(void); /* read SRAM, forgetting what is in RAM */
+/* Write the files out if they changed: 1 written, 0 nothing to do, -1 failed. */
+int Save_flush(void);
 #endif

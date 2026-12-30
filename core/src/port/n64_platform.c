@@ -125,6 +125,7 @@ void N64_fatal(const char *title, const char *msg)
 	char c[2] = {0, 0};
 
 	N64_finishPresent();
+	joypad_set_rumble_active(JOYPAD_PORT_1, false); /* nobody would stop it later */
 	Plat_init(SCREEN_W, SCREEN_H, title);
 	fb = display_get();
 	graphics_fill_screen(fb, graphics_make_color(0, 0, 40, 255));
@@ -198,7 +199,7 @@ static int key_for(int b)
 
 int Plat_pollEvents(PlatKeyEvent *ev, int max, int *count)
 {
-	static uint32_t held;
+	static uint32_t held = ~0u; /* a button that skipped the intro must be let go first */
 	static int sent[NUM_BUTTONS]; /* key sent at press, so the release matches */
 	joypad_inputs_t in;
 	uint32_t now = 0;
@@ -250,9 +251,9 @@ void SaveHw_read(uint8_t *buf)
 	sram_read(buf, 0, SAVE_SRAM_SIZE);
 }
 
-int SaveHw_write(const uint8_t *buf)
+int SaveHw_write(const uint8_t *buf, int at, int size)
 {
-	sram_write(buf, 0, SAVE_SRAM_SIZE);
-	sram_read(verify, 0, SAVE_SRAM_SIZE);
-	return memcmp(buf, verify, SAVE_SRAM_SIZE) == 0;
+	sram_write(buf, at, size);
+	sram_read(verify, at, size);
+	return memcmp(buf, verify, (size_t)size) == 0;
 }

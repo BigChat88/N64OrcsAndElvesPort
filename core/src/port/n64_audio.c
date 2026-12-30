@@ -1,5 +1,5 @@
 /* Sound: tools/pmd2wav decodes the game's QCELP sounds on the PC and the
- * Makefile packs them as rom:/snd/<resource id>.wav64, streamed from ROM. */
+ * app/build_rom.py packs them as rom:/snd/<resource id>.wav64, streamed from ROM. */
 #include <libdragon.h>
 #include <stdio.h>
 

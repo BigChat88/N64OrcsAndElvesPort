@@ -26,3 +26,14 @@ python3 ../app/build_rom.py --engine-dir build_script --script keys.txt
 
 In a script, `perf` logs the time spent in each phase of the frame, and `verify`
 redraws every view in the original order and counts the ones whose pixels differ.
+
+`tests/fuzz.sh` builds the whole game for the PC, with the memory checkers of
+gcc, and presses random keys through every level (it needs the game's files):
+
+```sh
+sh tests/fuzz.sh /tmp/fuzz && /tmp/fuzz GAME_DIR SEED SECONDS_PER_MAP
+```
+
+The same program can print a checksum of every frame to compare the N64 code with
+the original engine; see the comments in `tests/fuzz.sh` and `tests/fuzz_game.c`.
+Compare a big-endian build: the fast paths assume one.

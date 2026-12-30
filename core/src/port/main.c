@@ -83,6 +83,13 @@ static void run_script(Applet *app)
 }
 #endif
 
+static void flush_save(Applet *app)
+{
+	static char failed[] = "SAVE FAILED!";
+	if (Save_flush() < 0)
+		Hud_addMessage(app->hud, failed, 1); /* in place of "Game Saved" */
+}
+
 int main(void)
 {
 	PlatKeyEvent ev[16];
@@ -138,6 +145,7 @@ int main(void)
 			Applet_HandleEvent(app, EVT_KEY, heldKey, KB_AUTOREPEAT);
 			nextRepeat = now + KEY_REPEAT_RATE;
 		}
+		flush_save(app);
 		if (Brew_quitRequested()) /* "Exit" in the menu: nowhere to go but the start */
 			N64_fatal("ORCS & ELVES", "You can turn off the console.\n\nPress RESET to play again.");
 		for (int left = MAX_CATCH_UP; left > 0 && (int32_t)(now - nextTick) >= 0; left--) {
@@ -145,7 +153,9 @@ int main(void)
 			N64_setSkipPresent(left > 1 && (int32_t)(now - nextTick) >= 0);
 			N64_finishPresent();
 			Applet_Tick(app);
+			flush_save(app);
 #ifdef OE_SCRIPT
+			N64_finishPresent(); /* a command may draw */
 			run_script(app);
 #endif
 		}

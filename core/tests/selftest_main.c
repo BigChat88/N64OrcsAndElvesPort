@@ -33,6 +33,8 @@ static int save_round_trip(void)
 	if (!f || IFILE_Seek(f, _SEEK_START, 34000) != SUCCESS || IFILE_Write(f, "SAVE", 4) != 4)
 		return 0;
 	IFILE_Release(f);
+	if (Save_flush() != 1)
+		return 0;
 	Save_init(); /* reload from SRAM */
 	f = IFILEMGR_OpenFile(m, "SaveData", _OFM_READ);
 	if (!f || IFILE_Size(f) != 34004)

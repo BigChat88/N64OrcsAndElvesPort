@@ -652,7 +652,9 @@ int Render_rasterizeWall2(Render *render, void *segp) {
         uu += rmul(du, len - 1);
       if (render->clipY0 > top) {
         int d = top - render->clipY0;
-        uu -= rmul(du, d);
+        /* an upside-down sprite steps backwards; the original moved it forwards
+         * here too and showed the wrong texels when the top was cut off */
+        uu -= rmul((flags & LINE_MIRROR) ? -du : du, d);
         len += d;
         top = render->clipY0;
       }

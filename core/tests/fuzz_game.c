@@ -1,0 +1,205 @@
+/* Runs the whole game on the PC, with the console's own resource and save code
+ * but no screen or sound, pressing random keys. See fuzz.sh.
+ * usage: fuzz_game DATA_DIR SEED SECONDS_OF_GAME_PER_MAP [frames]
+ * With "frames" it never skips one and prints a checksum of each, to compare the
+ * engine as it came (built without OE_N64) with the console's. */
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "game.h"
+#include "n64_port.h"
+#include "n64_save.h"
+
+static uint32_t clockMs = 1000;
+static int skip;
+static uint8_t sram[SAVE_SRAM_SIZE];
+int N64_letterbox, N64_presentLater;
+static unsigned long presents;
+static int frames;
+static Applet *theApp;
+
+uint16_t *N64_beginView(uint16_t *fb, int bytes) { (void)bytes; return fb; }
+uint16_t *N64_endView(uint16_t *fb) { return fb; }
+void N64_audioPump(void) {}
+void SaveHw_read(uint8_t *b) { memcpy(b, sram, sizeof(sram)); }
+int SaveHw_write(const uint8_t *b, int at, int size) { memcpy(sram + at, b, (size_t)size); return 1; }
+int OE_shouldSkipPresent(void) { return skip; }
+void OE_captureWorld(const int16_t *r) { (void)r; }
+void OE_captureRenderedWorld(Render *r) { (void)r; }
+void OE_invalidateLighting(void) {}
+uint32_t Plat_uptimeMs(void) { return clockMs; }
+void Plat_delay(uint32_t ms) { clockMs += ms; }
+int Plat_isMinimized(void) { return 0; }
+void Plat_vibrate(int ms) { (void)ms; }
+int Plat_pollEvents(PlatKeyEvent *e, int max, int *n) { (void)e; (void)max; *n = 0; return 1; }
+void Plat_present(const uint16_t *fb, int pitch) 
+{
+	uint32_t h = 2166136261u;
+	presents++;
+	if (!frames)
+		return;
+	for (int y = 0; y < SCREEN_H; y++)
+		for (int x = 0; x < SCREEN_W; x++)
+			h = (h ^ fb[y * pitch + x]) * 16777619u;
+	printf("%lu %u %08x", presents, (unsigned)clockMs, (unsigned)h);
+	if (theApp)
+		printf(" map %d state %d pos %d,%d hp %d", (int)theApp->canvas->mapId, (int)theApp->canvas->state,
+		       (int)theApp->canvas->viewX, (int)theApp->canvas->viewY, (int)theApp->player->ce.health);
+	printf("\n");
+	if (frames && getenv("DUMP") && presents == strtoul(getenv("DUMP"), NULL, 10)) {
+		FILE *f = fopen(getenv("DUMPTO"), "wb");
+		fprintf(f, "P6 %d %d 255\n", SCREEN_W, SCREEN_H);
+		for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+			unsigned c = fb[i];
+			fputc((int)(c >> 11) << 3, f);
+			fputc((int)(c >> 5 & 63) << 2, f);
+			fputc((int)(c & 31) << 3, f);
+		}
+		fclose(f);
+		exit(0);
+	}
+}
+void Plat_showError(const char *t, const char *m) { printf("ERROR %s: %s\n", t, m); abort(); }
+void Plat_setWindowTitle(const char *t) { printf("FATAL %s\n", t); abort(); }
+void Audio_stop(int ch) { (void)ch; }
+void Audio_playRes(int ch, int id) { (void)ch; (void)id; }
+int Audio_isPlaying(int ch) { (void)ch; return 0; }
+void Audio_setVolume(int ch, int v) { (void)ch; (void)v; }
+
+#ifndef OE_N64
+/* What the unmodified engine needs on top. */
+void Audio_play(int ch, const int16_t *pcm, int n, int rate, int loop) { (void)ch; (void)pcm; (void)n; (void)rate; (void)loop; }
+static const char *dataDir = "";
+const char *Plat_dataPath(const char *name)
+{
+	static char path[512];
+	const char *saves = getenv("SAVES");
+	snprintf(path, sizeof(path), "%s/%s", strstr(name, "orcsandelves") || !saves ? dataDir : saves, name);
+	return path;
+}
+void Plat_setDataDir(const char *d) { dataDir = d; }
+const char *Plat_dataDir(void) { return dataDir; }
+int Plat_fileRemove(const char *name) { return remove(Plat_dataPath(name)); }
+int Plat_fileExists(const char *name)
+{
+	FILE *f = fopen(Plat_dataPath(name), "rb");
+	if (f)
+		fclose(f);
+	return f != NULL;
+}
+void Save_init(void) {}
+int Save_flush(void) { return 0; }
+void BrewLight_begin(Render *r) { (void)r; }
+void BrewLight_floor(Render *r, int x, int y, int u, int v, int du, int dv, int n, int c) { (void)r; (void)x; (void)y; (void)u; (void)v; (void)du; (void)dv; (void)n; (void)c; }
+void BrewLight_span(Render *r, int x, int y, int n, int p, int s) { (void)r; (void)x; (void)y; (void)n; (void)p; (void)s; }
+void BrewLight_weapon(Render *r, int x, int y, int n, int b) { (void)r; (void)x; (void)y; (void)n; (void)b; }
+void BrewLight_tagCaster(Render *r, Sprite *s) { (void)r; (void)s; }
+void BrewLight_poseCaster(Render *r, int x, int y, int z, int t, int f, int fl, int m, int s) { (void)r; (void)x; (void)y; (void)z; (void)t; (void)f; (void)fl; (void)m; (void)s; }
+/* The console answers "Enable sounds?" by itself. */
+static void startMenu(Applet *app)
+{
+	if (app->menuSystem->menuId == 0xe) {
+		app->sound->enabled = 1;
+		MenuSystem_setMenu(app->menuSystem, 1);
+	}
+}
+#endif
+
+static uint32_t seed;
+static unsigned rnd(unsigned n) /* the same on every machine */
+{
+	seed = seed * 1664525u + 1013904223u;
+	return (seed >> 12) % n;
+}
+
+/* Switch the console off and on and continue from the save, if there is one. */
+static int continueSaved(Applet *app)
+{
+	uint8_t map[2] = {0, 0};
+	IFile *f;
+	Save_init();
+	f = IFILEMGR_OpenFile(app->fileMgr, "SaveData", _OFM_READ);
+	if (!f)
+		return 0;
+	IFILE_Seek(f, _SEEK_START, SaveFile_recordOffset(0));
+	IFILE_Read(f, map, 2);
+	IFILE_Release(f);
+	if (!map[0] || !map[1]) /* no player in it yet */
+		return 0;
+	return Game_loadState(app->game, 1);
+}
+
+int main(int argc, char **argv)
+{
+	static const int keys[] = {AVK_UP, AVK_UP, AVK_UP, AVK_UP, AVK_UP, AVK_SELECT, AVK_SELECT, AVK_SELECT, AVK_SELECT,
+	                           AVK_LEFT, AVK_RIGHT, AVK_DOWN, AVK_1, AVK_3, AVK_7, AVK_9, AVK_0, AVK_STAR, AVK_POUND,
+	                           AVK_CLR};
+	int seconds = argc > 3 ? atoi(argv[3]) : 60, menuTicks = 0;
+	Applet *app;
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	seed = (uint32_t)atoi(argv[2]);
+	frames = argc > 4;
+	memset(sram, 0xff, sizeof(sram));
+	if (Brew_init(argv[1], SCREEN_W, SCREEN_H) != 0)
+		return printf("no game data\n"), 2;
+	Save_init();
+	app = theApp = App_create(SCREEN_W, SCREEN_H);
+	Applet_HandleEvent(app, EVT_APP_START, 0, 0);
+	for (int round = 0; round < 20; round++) {
+		uint32_t end = clockMs + (uint32_t)seconds * 1000, next = clockMs, god = clockMs;
+		int map = round ? 6000 + (round / 2 + atoi(argv[2])) % 9 : 0; /* round 0: menus and the start */
+		while (map && app->canvas->state == 12) { /* the travel map is only left through its end */
+			Applet_HandleEvent(app, EVT_KEY, AVK_SELECT, 0);
+			Applet_HandleEvent(app, EVT_KEY_RELEASE, AVK_SELECT, 0);
+			clockMs += 15;
+			Applet_Tick(app);
+		}
+		if (map) {
+			skip = 0;
+			if (!(round & 1))
+				Canvas_loadMap(app->canvas, map, 1);
+			else if (!continueSaved(app))
+				continue;
+			else
+				printf("round %d: continued in map %d\n", round, (int)app->canvas->mapId);
+		}
+		while ((int32_t)(end - clockMs) > 0) {
+			int behind = frames ? 1 : (int)rnd(5);
+			if (map && rnd(4) && (int32_t)(clockMs - god) > 0) {
+				app->player->god = rnd(3) != 0;
+				god = clockMs + 4000;
+			}
+			if ((int32_t)(clockMs - next) >= 0) {
+				int k = keys[rnd(sizeof(keys) / sizeof(keys[0]))];
+				/* now and then the menu, but not for long */
+				if (app->canvas->state == 2 && ++menuTicks > 25)
+					k = AVK_CLR;
+				else if (app->canvas->state != 2)
+					menuTicks = 0;
+				if (rnd(150) == 0)
+					k = AVK_SOFT1;
+				Applet_HandleEvent(app, EVT_KEY, k, rnd(6) ? 0 : 0x40);
+				Applet_HandleEvent(app, EVT_KEY_RELEASE, k, 0);
+				next = clockMs + 60 + rnd(400);
+			}
+			if (Brew_quitRequested())
+				return printf("quit from the menu in round %d\n", round), 0;
+			do {
+				skip = behind > 1;
+				clockMs += 15;
+				Applet_Tick(app);
+				Save_flush();
+#ifndef OE_N64
+				startMenu(app);
+#endif
+			} while (--behind > 0);
+			skip = 0;
+		}
+		printf("round %d: map %d state %d pos %d,%d presents %lu heap %dK\n", round, (int)app->canvas->mapId,
+		       (int)app->canvas->state, (int)(app->canvas->destX >> 6), (int)(app->canvas->destY >> 6), presents,
+		       (int)(mallinfo2().uordblks >> 10));
+	}
+	return 0;
+}

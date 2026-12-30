@@ -49,7 +49,9 @@ void Render_syncScreenDib(Render *r) {
 /* Same texels with 32-bit stepping: the whole part of u goes to the pointer. */
 #define SPAN_STEPS()                                                           \
   const uint8_t *tex = texels + (int32_t)(u >> 12);                            \
-  int32_t f = (int32_t)(u & 0xfff)
+  int32_t f = (int32_t)(u & 0xfff);                                            \
+  (void)tex;                                                                   \
+  (void)f
 #define SPAN_TEXEL() pal[tex[f >> 12]]
 #define SPAN_NEXT() (f += du)
 #else
