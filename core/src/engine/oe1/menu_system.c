@@ -534,10 +534,56 @@ static void paintMenuMap(MenuSystem *menu) {
   }
 }
 
+#ifdef OE_N64
+/* The scroll behind a menu takes some 450 small blits. It always lies on the
+ * screen just cleared, so keep the last one drawn and copy it. */
+static void menuFrame(Canvas *cv, int x, int y, int w, int h, int style) {
+  enum { MAX_W = 176, MAX_H = 200 };
+  static uint16_t *saved; /* MAX_W pixels per row */
+  static int have, was[5];
+  const int now[5] = {x, y, w, h, style};
+  IBitmap *screen = Brew_screen();
+  int left = cv->originX + x, top = cv->originY + y;
+  int fits = w > 0 && h > 0 && w <= MAX_W && h <= MAX_H && left >= 0 && top >= 0 &&
+             left + w <= screen->width && top + h <= screen->height;
+  uint16_t *row = screen->px + top * screen->pitch + left;
+
+  if (fits && have && memcmp(now, was, sizeof(was)) == 0) {
+    for (int j = 0; j < h; j++, row += screen->pitch)
+      memcpy(row, saved + j * MAX_W, (size_t)w * sizeof(*row));
+    return;
+  }
+  Canvas_drawDialogFrame(cv, x, y, w, h, style);
+  if (!fits)
+    return;
+  if (!saved)
+    saved = malloc(MAX_W * MAX_H * sizeof(*saved));
+  if (!saved)
+    return;
+  for (int j = 0; j < h; j++, row += screen->pitch)
+    memcpy(saved + j * MAX_W, row, (size_t)w * sizeof(*row));
+  memcpy(was, now, sizeof(was));
+  have = 1;
+}
+#define Canvas_drawDialogFrame menuFrame
+#endif
+
 /* 0x0001d0a0 Draw the current menu. */
 void MenuSystem_paint(MenuSystem *menu) {
   Applet *app = menu->app;
   Canvas *cv = menu->canvas;
+
+#ifdef OE_N64
+  /* Catch-up tick, nothing is shown. The first tick of a changed menu still
+   * runs, for visibleItems, and so does a camera flight behind it. */
+  static int paintedId = -1, paintedItem;
+  if (OE_shouldSkipPresent() && !menu->dirty && menu->menuId == paintedId &&
+      menu->selected == paintedItem &&
+      (menu->game->skippable == 0 || menu->game->activeCamera == NULL))
+    return;
+  paintedId = menu->menuId;
+  paintedItem = menu->selected;
+#endif
 
   menu->dirty = 0;
   Gfx_setColor(app, COLOR_BLACK);

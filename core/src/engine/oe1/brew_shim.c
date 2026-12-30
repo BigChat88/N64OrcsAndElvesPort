@@ -79,6 +79,19 @@ static int clip_rect(int *x, int *y, int *w, int *h, int bw, int bh) {
   return *w > 0 && *h > 0;
 }
 
+#ifdef OE_N64
+/* four pixels per store */
+static void fill_row(uint16_t *p, int n, NativeColor c) {
+  uint64_t c4 = (c & 0xffff) * 0x0001000100010001ull;
+  for (; n > 0 && ((uintptr_t)p & 7); n--)
+    *p++ = (uint16_t)c;
+  for (; n >= 4; n -= 4, p += 4)
+    *(uint64_t *)(void *)p = c4;
+  for (; n > 0; n--)
+    *p++ = (uint16_t)c;
+}
+#endif
+
 int IBITMAP_FillRect(IBitmap *b, const AEERect *rc, NativeColor c, int rop) {
   int x = rc->x, y = rc->y, w = rc->dx, h = rc->dy;
   /* FillRect with AEE_RO_TRANSPARENT is BREW's IBitmap_Invalidate: mark dirty,
@@ -90,14 +103,7 @@ int IBITMAP_FillRect(IBitmap *b, const AEERect *rc, NativeColor c, int rop) {
   for (int j = 0; j < h; j++) {
     uint16_t *p = b->px + (y + j) * b->pitch + x;
 #ifdef OE_N64
-    int i = 0;
-    uint64_t c4 = (c & 0xffff) * 0x0001000100010001ull;
-    for (; i < w && ((uintptr_t)(p + i) & 7); i++)
-      p[i] = (uint16_t)c;
-    for (; i + 4 <= w; i += 4)
-      *(uint64_t *)(void *)(p + i) = c4;
-    for (; i < w; i++)
-      p[i] = (uint16_t)c;
+    fill_row(p, w, c);
 #else
     for (int i = 0; i < w; i++)
       p[i] = (uint16_t)c;
@@ -311,8 +317,12 @@ static void g_hspan(IGraphics *g, int x0, int x1, int y, NativeColor c) {
     x0 = cx0;
   if (x1 > cx1)
     x1 = cx1;
+#ifdef OE_N64
+  fill_row(g->dst->px + y * g->dst->pitch + x0, x1 - x0 + 1, c);
+#else
   for (int x = x0; x <= x1; x++)
     g->dst->px[y * g->dst->pitch + x] = (uint16_t)c;
+#endif
 }
 
 int IGRAPHICS_DrawLine(IGraphics *g, const AEELine *ln) {
