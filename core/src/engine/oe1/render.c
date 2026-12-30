@@ -260,6 +260,123 @@ int Render_drawLine(Render *render, void *linep) {
   return Render_drawLineSeg(render, line);
 }
 
+#ifdef OE_N64
+/* Walls collect the slices of four neighbouring columns and write the rows they
+ * share with one 64-bit store, working out repeated columns only once. */
+#define MAX_SLICES 4 /* per column: a wall is at most 256 units tall */
+typedef struct {
+  int y, len; /* rows */
+  const uint8_t *tex;
+  int32_t f, du; /* texel tex[f >> 12], f += du per row */
+} WallSlice;
+typedef struct {
+  int slices[4];
+  WallSlice slice[4][MAX_SLICES];
+} WallGroup;
+
+static void wallRows(uint16_t *dst, int stride, const uint16_t *pal,
+                     const WallSlice *w, int from, int to) {
+  int32_t f = w->f + rmul(w->du, from - w->y);
+  dst += rmul(stride, from);
+  for (; from < to; from++) {
+    *dst = pal[w->tex[f >> 12]];
+    f += w->du;
+    dst += stride;
+  }
+}
+
+/* n rows of four columns. A wall seen head-on and enlarged repeats the same
+ * texture column at the same scale: sameC says that column C equals the one to
+ * its left, whose pixel is then used again. */
+static inline __attribute__((always_inline)) void
+fourColumns(uint16_t *p, int stride, const uint16_t *pal, const WallSlice *const *w,
+            int from, int n, const int same1, const int same2, const int same3) {
+  const uint8_t *t0 = w[0]->tex, *t1 = w[1]->tex, *t2 = w[2]->tex, *t3 = w[3]->tex;
+  int32_t d0 = w[0]->du, d1 = w[1]->du, d2 = w[2]->du, d3 = w[3]->du;
+  int32_t f0 = w[0]->f + rmul(d0, from - w[0]->y), f1 = w[1]->f + rmul(d1, from - w[1]->y);
+  int32_t f2 = w[2]->f + rmul(d2, from - w[2]->y), f3 = w[3]->f + rmul(d3, from - w[3]->y);
+  for (; n > 0; n--) {
+    uint32_t c0 = pal[t0[f0 >> 12]];
+    uint32_t c1 = same1 ? c0 : pal[t1[f1 >> 12]];
+    uint32_t c2 = same2 ? c1 : pal[t2[f2 >> 12]];
+    uint32_t c3 = same3 ? c2 : pal[t3[f3 >> 12]];
+    f0 += d0;
+    if (!same1)
+      f1 += d1;
+    if (!same2)
+      f2 += d2;
+    if (!same3)
+      f3 += d3;
+    *(uint64_t *)(void *)p = (uint64_t)(c0 << 16 | c1) << 32 | (c2 << 16 | c3);
+    p += stride;
+  }
+}
+
+static int sameColumn(const WallSlice *a, const WallSlice *b) {
+  return a->tex == b->tex && a->f == b->f && a->du == b->du && a->y == b->y;
+}
+
+static void sharedRows(uint16_t *p, int stride, const uint16_t *pal,
+                       const WallSlice *const *w, int from, int n) {
+  switch (sameColumn(w[0], w[1]) << 2 | sameColumn(w[1], w[2]) << 1 |
+          sameColumn(w[2], w[3])) {
+  case 0: fourColumns(p, stride, pal, w, from, n, 0, 0, 0); break;
+  case 1: fourColumns(p, stride, pal, w, from, n, 0, 0, 1); break;
+  case 2: fourColumns(p, stride, pal, w, from, n, 0, 1, 0); break;
+  case 3: fourColumns(p, stride, pal, w, from, n, 0, 1, 1); break;
+  case 4: fourColumns(p, stride, pal, w, from, n, 1, 0, 0); break;
+  case 5: fourColumns(p, stride, pal, w, from, n, 1, 0, 1); break;
+  case 6: fourColumns(p, stride, pal, w, from, n, 1, 1, 0); break;
+  default: fourColumns(p, stride, pal, w, from, n, 1, 1, 1); break;
+  }
+}
+
+/* Draw and empty the group whose first column is x. */
+static void drawWallGroup(Render *render, WallGroup *g, int x) {
+  const uint16_t *pal = render->curPalette;
+  uint16_t *dst = render->framebuffer + x;
+  int stride = Render_pitch(render);
+  int n = g->slices[0];
+
+  if (((uintptr_t)dst & 7) != 0 || n != g->slices[1] || n != g->slices[2] ||
+      n != g->slices[3]) {
+    /* the end of a wall, or the view is shaking */
+    for (int c = 0; c < 4; c++)
+      for (int i = 0; i < g->slices[c]; i++) {
+        const WallSlice *w = &g->slice[c][i];
+        wallRows(dst + c, stride, pal, w, w->y, w->y + w->len);
+      }
+    n = 0;
+  }
+  for (int i = 0; i < n; i++) {
+    const WallSlice *w[4];
+    int from = -0x8000, to = 0x7fff;
+    for (int c = 0; c < 4; c++) {
+      w[c] = &g->slice[c][i];
+      if (w[c]->y > from)
+        from = w[c]->y;
+      if (w[c]->y + w[c]->len < to)
+        to = w[c]->y + w[c]->len;
+    }
+    if (from >= to)
+      from = to = w[0]->y; /* nothing in common */
+    for (int c = 0; c < 4; c++) {
+      int end = w[c]->y + w[c]->len;
+      if (from == to) {
+        wallRows(dst + c, stride, pal, w[c], w[c]->y, end);
+      } else {
+        wallRows(dst + c, stride, pal, w[c], w[c]->y, from);
+        wallRows(dst + c, stride, pal, w[c], to, end);
+      }
+    }
+    if (from < to) {
+      sharedRows(dst + rmul(stride, from), stride, pal, w, from, to - from);
+    }
+  }
+  g->slices[0] = g->slices[1] = g->slices[2] = g->slices[3] = 0;
+}
+#endif
+
 /* 0x0000a0bc Textured wall: one vertical span per column, 0x75 (117) texels
  * per 64 world units in both directions. Walls flagged 0xc0010000 run from
  * the floor height to the ceiling height in 64-unit slices, each slice
@@ -294,6 +411,12 @@ int Render_rasterizeWall(Render *render, void *segp) {
   span = Render_setPalette(render, render->wallMap[seg->texture].palette,
                            render->blendMode);
 
+#ifdef OE_N64
+  const int plain = span == (void *)Span_drawNormal;
+  const uint8_t *texels = render->texels;
+  WallGroup group;
+  group.slices[0] = group.slices[1] = group.slices[2] = group.slices[3] = 0;
+#endif
   int prevPreA = 0, prevDepth = 0, prevScale = 0;
   for (; x < xEnd; x++) {
     int preA = a, curU = u;
@@ -304,8 +427,13 @@ int Render_rasterizeWall(Render *render, void *segp) {
     a += dAdX;
     u += dUdX;
     depth = (preA == prevPreA) ? prevDepth : ((0x40000000 / preA) << 2);
-    if (render->columnZ[x] < depth)
+    if (render->columnZ[x] < depth) {
+#ifdef OE_N64
+      if ((x & 3) == 3)
+        drawWallGroup(render, &group, x & ~3);
+#endif
       continue;
+    }
     if (preA != prevPreA) {
       prevPreA = preA;
       prevDepth = depth;
@@ -321,6 +449,9 @@ int Render_rasterizeWall(Render *render, void *segp) {
     tex = (int64_t)texOfs + rmul(0x75, column);
     bottom = render->floorZ;
     top = 0x40;
+#ifdef OE_N64
+    int covTop = 0, covBottom = -1; /* rows this wall drew in the column */
+#endif
     if (seg->flags & 0xc0010000u) {
       top = render->ceilHeight;
       bottom = render->floorHeight;
@@ -367,12 +498,39 @@ int Render_rasterizeWall(Render *render, void *segp) {
       if (len > 0) {
         result = 0;
         BrewLight_span(render, x, screenY, len, a, 0);
+#ifdef OE_N64
+        if (plain && group.slices[x & 3] < MAX_SLICES) {
+          WallSlice *w = &group.slice[x & 3][group.slices[x & 3]++];
+          w->y = screenY;
+          w->len = len;
+          w->tex = texels + (int32_t)(uu >> 12);
+          w->f = (int32_t)(uu & 0xfff);
+          w->du = du;
+        } else
+#endif
         SPAN_CALL(span, render, x, screenY, uu, du, len);
+#ifdef OE_N64
+        if (covBottom < 0)
+          covTop = screenY;
+        else if (covBottom != screenY)
+          flatGaps = 1;
+        covBottom = screenY + len;
+#endif
       }
       screenY += len;
       top -= 0x40;
     }
+#ifdef OE_N64
+    if (covBottom >= 0 && x < MAX_VIEW_W)
+      Render_coverColumn(x, covTop, covBottom);
+    if ((x & 3) == 3)
+      drawWallGroup(render, &group, x & ~3);
+#endif
   }
+#ifdef OE_N64
+  if (xEnd > 0)
+    drawWallGroup(render, &group, (xEnd - 1) & ~3);
+#endif
   return result;
 }
 
@@ -685,6 +843,37 @@ void Render_walkBSP(Render *r, int node) {
   }
 }
 
+#ifdef OE_SCRIPT
+/* "verify" in a test script: draw every view again in the original order and
+ * compare the pixels. */
+int N64_verify, N64_verified, N64_differ, N64_fallbacks;
+static uint32_t viewSum(const Render *render) {
+  uint32_t h = 2166136261u;
+  for (int y = render->clipY0; y < render->clipY1; y++) {
+    const uint16_t *p = Render_viewPixel((Render *)render, 0, y);
+    for (int x = render->clipX0; x < render->clipX1; x++)
+      h = (h ^ p[x]) * 16777619u;
+  }
+  return h;
+}
+static void N64_checkView(Render *render, const int32_t *closed, Node *sentinel) {
+  uint32_t fast;
+  int walls = render->wallsDrawn, f1 = render->f1f198;
+  N64_fallbacks += flatGaps;
+  if (!N64_verify)
+    return;
+  fast = viewSum(render);
+  memcpy(render->columnZ, closed, (size_t)render->viewW * sizeof(closed[0]));
+  Render_drawFloorCeiling(render);
+  for (Node *leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
+    Render_drawLeafLines(render, leaf);
+  render->wallsDrawn = walls;
+  render->f1f198 = f1;
+  N64_verified++;
+  N64_differ += viewSum(render) != fast;
+}
+#endif
+
 /* 0x00020218 BSP scene: walk (occluders + collection), then the visible
  * leaves' walls, then the sorted sprites; keeps the peak counters. x, y and
  * angle are unused. */
@@ -706,18 +895,61 @@ void Render_renderScene(Render *render, int x, int y, int angle) {
   sentinel->visNext = sentinel;
   sentinel->visPrev = sentinel;
 
+  Perf_begin(PERF_WALK);
   Render_walkBSP(render, 0);
+  Perf_end(PERF_WALK);
 
+#ifdef OE_N64
+  if (!render->rSkipLines) {
+    /* Walls first, then the floor and ceiling only where they show: most of
+     * them used to be painted over. If the walls leave a gap that a single
+     * range per column cannot describe, redraw in the original order. */
+    static int32_t closed[MAX_VIEW_W];
+    int columns = render->viewW < MAX_VIEW_W ? render->viewW : MAX_VIEW_W;
+    memcpy(closed, render->columnZ, (size_t)columns * sizeof(closed[0]));
+    Render_beginGaps(render);
+    if (!flatGaps) {
+      Perf_begin(PERF_WALLS);
+      for (leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
+        Render_drawLeafLines(render, leaf);
+      Perf_end(PERF_WALLS);
+    }
+    Perf_begin(PERF_FLATS);
+    if (!flatGaps)
+      Render_fillGaps(render);
+    else
+      Render_drawFloorCeiling(render);
+    Perf_end(PERF_FLATS);
+    if (flatGaps) {
+      if (render->viewW <= MAX_VIEW_W)
+        memcpy(render->columnZ, closed, (size_t)columns * sizeof(closed[0]));
+      render->wallsDrawn = 0;
+      render->f1f198 = 0;
+      Perf_begin(PERF_WALLS);
+      for (leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
+        Render_drawLeafLines(render, leaf);
+      Perf_end(PERF_WALLS);
+    }
+#ifdef OE_SCRIPT
+    N64_checkView(render, closed, sentinel);
+#endif
+  }
+#else
+  Perf_begin(PERF_WALLS);
   if (!render->rSkipLines)
     for (leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
       Render_drawLeafLines(render, leaf);
+  Perf_end(PERF_WALLS);
+#endif
 
+  Perf_begin(PERF_SPRITES);
   if (!render->rSkipSprites)
     for (sprite = render->sortedSprites; sprite != NULL;
          sprite = sprite->sortNext) {
       render->spritesDrawn++;
       Render_drawSprite(render, sprite);
     }
+  Perf_end(PERF_SPRITES);
 
   if (app->statPeakSprites < render->spritesDrawn)
     app->statPeakSprites = render->spritesDrawn;
@@ -964,8 +1196,17 @@ void Render_render(Render *render, int viewX, int viewY, int viewZ, int angle) {
   RenderHw_beginFrame(
       render); /* port: the frame for the GPU as well (render_hw.c) */
   Render_clearColumnZ(render);
+#ifdef OE_N64
+  /* Render_renderScene fills the floor and ceiling after the walls */
+  if (render->rSkipBSP || render->rSkipLines)
+#else
   if (!Hw_fastPass()) /* port: the GPU draws them */
+#endif
+  {
+    Perf_begin(PERF_FLATS);
     Render_drawFloorCeiling(render);
+    Perf_end(PERF_FLATS);
+  }
   render->profFlats = (int32_t)GETUPTIMEMS();
 
   if (render->rShowLines) {

@@ -367,6 +367,11 @@ void Canvas_drawDialog(Canvas *canvas)
 
 	if (canvas->dialogText[0] == '\0')
 		return;
+#ifdef OE_N64
+	/* catch-up tick, nothing is shown; the typing goes by the clock anyway */
+	if (OE_shouldSkipPresent())
+		return;
+#endif
 
 	/* center the dialog box if on a wide screen */
 	w = canvas->viewW > 176 ? 176 : canvas->viewW;

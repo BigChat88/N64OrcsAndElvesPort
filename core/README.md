@@ -23,3 +23,6 @@ Scripted test build (commands in `src/port/main.c`):
 make engine SCRIPT=1 BUILD_DIR=build-script
 python3 ../app/build_rom.py --engine-dir build-script --script keys.txt
 ```
+
+In a script, `perf` logs the time spent in each phase of the frame, and `verify`
+redraws every view in the original order and counts the ones whose pixels differ.

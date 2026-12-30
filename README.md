@@ -12,7 +12,8 @@ Tested in ares with the real game data, using scripted and random input:
 - Menus, story, dialogs, combat, shop, cutscenes, automap and death all work.
 - All nine maps (6000 to 6008) load and run.
 - Saving and loading work, also after restarting the emulator.
-- Drawing the 3D view takes 20 to 86 ms depending on the scene.
+- In ares, the game runs at about 19 to 29 frames per second in most scenes.
+  The last map is the slowest, at about 10.
 
 Not done yet: a full playthrough, a listening check of the sound, and a test on
 a real console or flashcart.

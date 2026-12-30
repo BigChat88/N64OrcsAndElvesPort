@@ -275,6 +275,42 @@ void Hud_drawMoodMeter(Hud *hud)
 	}
 }
 
+#ifdef OE_N64
+/* The empty top bar is always the same picture: keep it instead of building it
+ * from a fill, a frame and a row of tiles every time. */
+static uint16_t topBar[320 * 20];
+static const void *topBarFrom; /* the tile it was made from */
+
+static uint16_t *topBarRow(const Hud *hud, int y)
+{
+	IBitmap *b = Brew_screen();
+	return b->px + (hud->canvas->originY + y) * b->pitch + hud->canvas->originX;
+}
+
+static int topBarFits(const Hud *hud)
+{
+	return hud->canvas->viewW <= 320 && hud->topBarH <= 20 && hud->barSegment.bitmap != NULL;
+}
+
+static int topBarBackground(const Hud *hud)
+{
+	if (!topBarFits(hud) || topBarFrom != hud->barSegment.bitmap)
+		return 0;
+	for (int y = 0; y < hud->topBarH; y++)
+		memcpy(topBarRow(hud, y), topBar + 320 * y, (size_t)hud->canvas->viewW * 2);
+	return 1;
+}
+
+static void saveTopBarBackground(const Hud *hud)
+{
+	if (!topBarFits(hud) || topBarFrom == hud->barSegment.bitmap)
+		return;
+	for (int y = 0; y < hud->topBarH; y++)
+		memcpy(topBar + 320 * y, topBarRow(hud, y), (size_t)hud->canvas->viewW * 2);
+	topBarFrom = hud->barSegment.bitmap;
+}
+#endif
+
 /* 0x0000c040
  * Top bar: background, corner pieces, equipped ring, then one text line: the
  * front queued message (scrolling when too long), the forced message, a second
@@ -293,12 +329,20 @@ void Hud_drawTopBar(Hud *hud)
 	int icon = -1;
 	int x, len, elapsed, over;
 
+#ifdef OE_N64
+	if (!topBarBackground(hud))
+#endif
+	{
 	Gfx_setColor(hud->app, UI_BLACK);
 	Gfx_fillRect(hud->app, 0, 0, hud->canvas->viewW, hud->topBarH);
 	Gfx_setColor(hud->app, (int)0xff88713eu);
 	Gfx_drawRect(hud->app, 0, 0, hud->canvas->viewW - 1, hud->topBarH - 1);
 	for (x = 0; x < hud->canvas->viewW; x += hud->barSegment.width)
 		Canvas_drawRegion(hud->canvas, &hud->barSegment, 0, 0, hud->barSegment.width, 0x14, 0, x, 0, 0, 0, NULL);
+	}
+#ifdef OE_N64
+	saveTopBarBackground(hud);
+#endif
 	Canvas_drawImage(hud->canvas, &hud->topLeft, 0, hud->topBarH, 5, 0);
 	Canvas_drawImage(hud->canvas, &hud->topRight, hud->canvas->viewW, hud->topBarH, 9, 0);
 	Canvas_drawImage(hud->canvas, &hud->topCenter, hud->canvas->viewW / 2, hud->topBarH, 0x11, 0);
@@ -667,12 +711,14 @@ void Hud_drawStatusBar(Hud *hud)
  * The whole HUD; then, for a few seconds after Player.timestamp is set (op
  * 0x61), one to three "hammer gone" images stacked diagonally, cycling every
  * 512 ms of play time. */
-void Hud_draw(Hud *hud)
+static void drawAll(Hud *hud)
 {
 	int t = hud->player->timestamp;
 	Image *img = &hud->hammerGone;
 
+	Perf_begin(PERF_HUDTOP);
 	Hud_drawTopBar(hud);
+	Perf_end(PERF_HUDTOP);
 	Hud_drawOverlays(hud);
 	Hud_drawStatusBar(hud);
 	if (t == 0)
@@ -691,4 +737,16 @@ void Hud_draw(Hud *hud)
 	default:
 		break;
 	}
+}
+
+void Hud_draw(Hud *hud)
+{
+#ifdef OE_N64
+	/* a dialog calls this on every catch-up tick, also when nothing is shown */
+	if (OE_shouldSkipPresent())
+		return;
+#endif
+	Perf_begin(PERF_HUD);
+	drawAll(hud);
+	Perf_end(PERF_HUD);
 }

@@ -5,7 +5,10 @@ include $(N64_INST)/include/n64.mk
 N64_ROM_TITLE = "Orcs & Elves"
 N64_ROM_SAVETYPE = sram256k
 
-SRC = $(wildcard src/engine/oe1/*.c) src/engine/moddata.c $(wildcard src/port/*.c)
+# The view is drawn by these three files. Linked next to each other they share the
+# 16 KB instruction cache instead of evicting one another.
+HOT = src/engine/oe1/render.c src/engine/oe1/render_span.c src/engine/oe1/render_sprite.c
+SRC = $(HOT) $(filter-out $(HOT),$(wildcard src/engine/oe1/*.c)) src/engine/moddata.c $(wildcard src/port/*.c)
 OBJS = $(SRC:%.c=$(BUILD_DIR)/%.o)
 
 # int32_t is "long" here and "int" upstream, and the engine mixes

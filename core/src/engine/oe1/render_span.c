@@ -45,42 +45,27 @@ void Render_syncScreenDib(Render *r) {
   int stride = Render_pitch(r);                                                \
   uint16_t *dst = Render_viewPixel(r, x, y)
 
+#ifdef OE_N64
+/* Same texels with 32-bit stepping: the whole part of u goes to the pointer. */
+#define SPAN_STEPS()                                                           \
+  const uint8_t *tex = texels + (int32_t)(u >> 12);                            \
+  int32_t f = (int32_t)(u & 0xfff)
+#define SPAN_TEXEL() pal[tex[f >> 12]]
+#define SPAN_NEXT() (f += du)
+#else
+#define SPAN_STEPS() ((void)0)
 #define SPAN_TEXEL() pal[texels[(int32_t)(u >> 12)]]
+#define SPAN_NEXT() (u += du)
+#endif
 
 /* 0x00029834 blend 0: plain copy (unrolled 8x in the original) */
 void Span_drawNormal(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
-#ifdef OE_N64
-  /* same texels with 32-bit stepping: the whole part of u moves to the pointer */
-  const uint8_t *tex = texels + (int32_t)(u >> 12);
-  int32_t f = (int32_t)(u & 0xfff);
-  for (; n >= 4; n -= 4) {
-    uint16_t a = pal[tex[f >> 12]], b, c, d;
-    f += du;
-    b = pal[tex[f >> 12]];
-    f += du;
-    c = pal[tex[f >> 12]];
-    f += du;
-    d = pal[tex[f >> 12]];
-    f += du;
-    dst[0] = a;
-    dst[stride] = b;
-    dst += stride * 2;
-    dst[0] = c;
-    dst[stride] = d;
-    dst += stride * 2;
-  }
-  for (; n > 0; n--) {
-    *dst = pal[tex[f >> 12]];
-    f += du;
-    dst += stride;
-  }
-  return;
-#endif
+  SPAN_STEPS();
 
   while (--n >= 0) {
     *dst = SPAN_TEXEL();
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -90,13 +75,14 @@ void Span_drawNormal(void *rv, int x, int y, long long u, int du, int n) {
  * back down into their channel. */
 void Span_drawAdditive(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     uint32_t sum = (uint32_t)SPAN_TEXEL() + (*dst & 0xfffff7deu);
     uint32_t carry = sum & 0x10820;
     *dst = (uint16_t)((sum & 0xfffff7deu) | (carry >> 1) | (carry >> 2) |
                       (carry >> 3));
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -104,10 +90,11 @@ void Span_drawAdditive(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029a80 blend 3: dst &= colour */
 void Span_drawAnd(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     *dst = (uint16_t)(SPAN_TEXEL() & *dst);
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -115,11 +102,12 @@ void Span_drawAnd(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029af8 blend 4: 3/4 screen + 1/4 texture (palette pre-scaled to 1/4) */
 void Span_drawBlend75(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     uint32_t d = *dst;
     *dst = (uint16_t)(SPAN_TEXEL() + ((d >> 1) & 0xfbef) + ((d >> 2) & 0xf9e7));
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -127,10 +115,11 @@ void Span_drawBlend75(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029b84 blend 5: 1/2 screen + 1/2 texture (palette pre-scaled to 1/2) */
 void Span_drawBlend50(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     *dst = (uint16_t)(SPAN_TEXEL() + ((*dst >> 1) & 0xfbef));
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -138,10 +127,11 @@ void Span_drawBlend50(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029c04 blend 6: 1/4 screen + 3/4 texture (palette pre-scaled to 3/4) */
 void Span_drawBlend25(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     *dst = (uint16_t)(SPAN_TEXEL() + ((*dst >> 2) & 0xf9e7));
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -149,6 +139,7 @@ void Span_drawBlend25(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029c8c blend 0xf: per-channel multiply */
 void Span_drawMultiply(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     uint32_t d = *dst;
@@ -157,7 +148,7 @@ void Span_drawMultiply(void *rv, int x, int y, long long u, int du, int n) {
     uint32_t red = ((s >> 11) * (d >> 11) * 0x40) & 0xf800;
     uint32_t green = ((((s & 0x7ff) >> 5) * ((d & 0x7ff) >> 5)) >> 1) & 0x7e0;
     *dst = (uint16_t)(blue | red | green);
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -165,10 +156,11 @@ void Span_drawMultiply(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029d38 blend 2: dst |= colour */
 void Span_drawOr(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     *dst = (uint16_t)(SPAN_TEXEL() | *dst);
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -177,6 +169,7 @@ void Span_drawOr(void *rv, int x, int y, long long u, int du, int n) {
  * the texture is not read and u is not stepped. */
 void Span_drawGray(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
   (void)pal;
   (void)texels;
 
@@ -205,12 +198,13 @@ void Span_drawNone(void *r, int x, int y, long long u, int du, int n) {
  * channel whose guard bit was consumed is cleared. */
 void Span_drawSubtract(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     int32_t diff = (int32_t)(((uint32_t)*dst | 0x10820) - SPAN_TEXEL());
     int32_t keep = diff | (int32_t)0xfffef7df;
     *dst = (uint16_t)((keep >> 1) & diff & (keep >> 2) & (keep >> 3) & 0xf7de);
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -218,10 +212,11 @@ void Span_drawSubtract(void *rv, int x, int y, long long u, int du, int n) {
 /* 0x00029ea8 blend 1: dst ^= colour */
 void Span_drawXor(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+  SPAN_STEPS();
 
   while (--n >= 0) {
     *dst = (uint16_t)(SPAN_TEXEL() ^ *dst);
-    u += du;
+    SPAN_NEXT();
     dst += stride;
   }
 }
@@ -374,6 +369,35 @@ void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
     v += dv;
     count--;
   }
+  /* two per register, four per store: every store is a bus write of its own */
+  if (count >= 2 && ((uintptr_t)dst & 4)) {
+    uint32_t p;
+    if (perTile != 0)
+      flat = FLAT_TILE();
+    p = (uint32_t)FLAT_TEXEL() << 16;
+    u += du;
+    v += dv;
+    if (perTile != 0)
+      flat = FLAT_TILE();
+    p |= FLAT_TEXEL();
+    u += du;
+    v += dv;
+    *(uint32_t *)(void *)dst = p;
+    dst += 2;
+    count -= 2;
+  }
+  for (; count >= 4; count -= 4) {
+    uint64_t p = 0;
+    for (int i = 0; i < 4; i++) {
+      if (perTile != 0)
+        flat = FLAT_TILE();
+      p = p << 16 | FLAT_TEXEL();
+      u += du;
+      v += dv;
+    }
+    *(uint64_t *)(void *)dst = p;
+    dst += 4;
+  }
   for (; count >= 2; count -= 2) {
     uint32_t p;
     if (perTile != 0)
@@ -449,6 +473,152 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
     for (; y < yEnd; y++)
       Render_drawFlatRow(render, x, y, floor, width, render->floorFlat == 0);
   }
+
+#ifdef OE_N64
+  static int16_t flatTop[MAX_VIEW_W], flatBottom[MAX_VIEW_W];
+  static int16_t upperTop[MAX_VIEW_W], upperBottom[MAX_VIEW_W]; /* empty: top == bottom */
+  int flatGaps;
+
+  /* The rows Render_drawFloorCeiling would draw: [y0, horizon) and
+   * [horizon, y1). */
+  static void flatRows(const Render *render, int *y0, int *horizon, int *y1) {
+    *y0 = render->clipY0;
+    *y1 = render->clipY1 - *y0;
+    *horizon = render->halfH < *y1 ? render->halfH : *y1;
+    if (*horizon < *y0)
+      *horizon = *y0;
+    if (*y1 < *horizon)
+      *y1 = *horizon;
+  }
+
+  void Render_beginGaps(Render * render) {
+    int y0, horizon, y1;
+    flatRows(render, &y0, &horizon, &y1);
+    /* a view larger than the tables, or walls that are not drawn at all */
+    flatGaps = render->viewW > MAX_VIEW_W || render->viewH > MAX_VIEW_H ||
+               render->rNoTexture;
+    for (int x = 0; x < render->viewW && x < MAX_VIEW_W; x++)
+    {
+      flatTop[x] = flatBottom[x] = (int16_t)horizon;
+      upperTop[x] = upperBottom[x] = 0;
+    }
+  }
+
+  /* A wall drew rows [top, bottom) of column x. */
+  void Render_coverColumn(int x, int top, int bottom) {
+    int hasUpper = upperTop[x] != upperBottom[x];
+    if (hasUpper && top <= upperBottom[x] && bottom >= upperTop[x]) {
+      /* joins the upper range: take it in and place the sum again */
+      if (upperTop[x] < top)
+        top = upperTop[x];
+      if (upperBottom[x] > bottom)
+        bottom = upperBottom[x];
+      hasUpper = 0;
+      upperTop[x] = upperBottom[x] = 0;
+    }
+    if (top <= flatBottom[x] && bottom >= flatTop[x]) {
+      if (top < flatTop[x])
+        flatTop[x] = (int16_t)top;
+      if (bottom > flatBottom[x])
+        flatBottom[x] = (int16_t)bottom;
+    } else if (!hasUpper && bottom < flatTop[x]) {
+      upperTop[x] = (int16_t)top;
+      upperBottom[x] = (int16_t)bottom;
+    } else {
+      flatGaps = 1;
+    }
+  }
+
+  /* One run of a floor or ceiling row. A row is met several times when walls
+   * split it, so its projection (two divisions) is kept for the frame. */
+  typedef struct {
+    int u, v, du, dv, ready;
+  } FlatRow;
+  static FlatRow flatRow[MAX_VIEW_H];
+
+  static void drawGap(Render * render, int x, int y, int width, int horizon) {
+    FlatRow *r = &flatRow[y];
+    int ceiling = y < horizon;
+    if (!r->ready) {
+      /* Render_drawFlatRow for x = 0; later columns add x * du. (The sum can
+       * differ from the original in bit 31 only, which selects no texel.) */
+      int viewW = render->viewW, rows, dz, dist, k;
+      if (y < render->halfH) {
+        rows = (render->halfH - y) * 2;
+        dz = render->ceilZ - render->viewZ;
+      } else {
+        rows = (y - render->halfH) * 2;
+        dz = render->viewZ - render->floorZ;
+      }
+      dist = rmul(rmul(viewW, dz), 8) / (rows + 1);
+      k = rshl(dist, 19) / rshl(viewW, 5);
+      r->du = rmul(k >> 8, render->viewMatrix[3] >> 8);
+      r->dv = rmul(k >> 8, render->viewMatrix[4] >> 8);
+      r->u = (rmul(r->du, 1 - viewW) >> 1) + (rmul(render->viewMatrix[4], dist) >> 3) +
+             rshl(render->viewX, 16);
+      r->v = (rmul(r->dv, 1 - viewW) >> 1) + (rmul(-render->viewMatrix[3], dist) >> 3) +
+             rshl(render->viewY, 16);
+      r->ready = 1;
+    }
+    Render_drawFlatSpan(render, x, y, &render->flatTile[ceiling ? 0x400 : 0],
+                        r->u + rmul(r->du, x), r->v + rmul(r->dv, x), r->du, r->dv, width,
+                        ceiling ? render->ceilFlat == 0 : render->floorFlat == 0);
+  }
+
+  /* Turn one open range of rows per column into row runs, the way Doom builds
+   * its visplane spans. part 0: above everything, 1: between the upper range and
+   * the horizon range, 2: below. */
+  static void fillPart(Render * render, int part, int y0, int horizon, int y1) {
+    static int16_t start[MAX_VIEW_H];
+    int x1 = render->clipX1;
+    int t1 = 0, b1 = 0; /* open rows of the previous column */
+    for (int x = render->clipX0; x <= x1; x++) {
+      int t2 = 0, b2 = 0;
+      if (x < x1) {
+        int upper = upperTop[x] != upperBottom[x];
+        if (part == 0) {
+          t2 = y0;
+          b2 = upper ? upperTop[x] : flatTop[x];
+        } else if (part == 1) {
+          if (upper) {
+            t2 = upperBottom[x] < y0 ? y0 : upperBottom[x];
+            b2 = flatTop[x];
+          }
+        } else {
+          t2 = flatBottom[x];
+          b2 = y1;
+        }
+        if (b2 <= t2)
+          t2 = b2 = 0;
+      }
+      if (t1 == t2 && b1 == b2)
+        continue;
+      /* close the rows that end here, then open the ones that begin */
+      for (int y = t1; y < b1; y++)
+        if (y < t2 || y >= b2)
+          drawGap(render, start[y], y, x - start[y], horizon);
+        else
+          y = b2 - 1;
+      for (int y = t2; y < b2; y++)
+        if (y < t1 || y >= b1)
+          start[y] = (int16_t)x;
+        else
+          y = b1 - 1;
+      t1 = t2;
+      b1 = b2;
+    }
+  }
+
+  /* Fill what the walls left open. */
+  void Render_fillGaps(Render * render) {
+    int y0, horizon, y1;
+    flatRows(render, &y0, &horizon, &y1);
+    for (int y = y0; y < y1; y++)
+      flatRow[y].ready = 0;
+    for (int part = 0; part < 3; part++)
+      fillPart(render, part, y0, horizon, y1);
+  }
+#endif
 
   /* ======================================================================
    * Bitshapes (sprites as column run lists, Render.shapeData)
@@ -814,17 +984,22 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
   /* 0x00010a48 Fade the 3D view toward black: every channel is clamped to
    * level (0..255) scaled to its width. */
   void Render_fadeView(Render * render, int level) {
-    uint8_t *px = render->dib->pBmp;
-    int pitch = render->dib->nPitch;
-    int base = pitch * render->viewportY + render->viewportX * 2;
     uint32_t maxRB = (uint32_t)level >> 3;
     uint32_t maxG = (uint32_t)level >> 2;
     int x, y;
 
-    for (y = 0; y < render->viewH; y++)
+#ifdef OE_N64
+    /* catch-up tick: the view was not redrawn, so it is already clamped */
+    if (OE_shouldSkipPresent())
+      return;
+#endif
+    /* (whole pixels, not their two bytes: the console is big-endian) */
+    for (y = 0; y < render->viewH; y++) {
+      uint16_t *p = (uint16_t *)(void *)(render->dib->pBmp +
+                                         render->dib->nPitch * (render->viewportY + y)) +
+                    render->viewportX;
       for (x = 0; x < render->viewW; x++) {
-        uint8_t *p = px + y * pitch + base + x * 2;
-        uint32_t c = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+        uint32_t c = p[x];
         uint32_t red = c >> 11, green = (c & 0x7ff) >> 5, blue = c & 0x1f;
 
         if (red > maxRB)
@@ -833,10 +1008,9 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
           green = maxG;
         if (blue > maxRB)
           blue = maxRB;
-        c = (red << 11) | (green << 5) | blue;
-        p[0] = (uint8_t)c;
-        p[1] = (uint8_t)(c >> 8);
+        p[x] = (uint16_t)((red << 11) | (green << 5) | blue);
       }
+    }
     Hw_fadeScene(level); /* port: the GPU's view darkens the same way */
   }
 

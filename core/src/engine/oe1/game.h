@@ -52,6 +52,7 @@ void OE_captureWorld(const int16_t *rect);
 void OE_captureRenderedWorld(Render *render);
 void OE_invalidateLighting(void);
 int OE_shouldSkipPresent(void);
+#include "n64_perf.h"
 #ifdef OE_N64
 uint16_t *N64_beginView(uint16_t *fb, int bytes);
 uint16_t *N64_endView(uint16_t *fb);

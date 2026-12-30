@@ -287,8 +287,11 @@ void Canvas_renderView(Canvas *canvas, int x, int y, int angle)
 	canvas->lastRenderTime = canvas->app->tickTime;
 	canvas->renderStart = (int32_t)GETUPTIMEMS();
 	Render_render(canvas->render, x, y, canvas->viewZ, angle);
-	if (!OE_shouldSkipPresent())
+	if (!OE_shouldSkipPresent()) {
+		Perf_begin(PERF_WEAPON);
 		Combat_drawWeapon(canvas->combat, canvas->shakeX, canvas->shakeY);
+		Perf_end(PERF_WEAPON);
+	}
 	canvas->renderEnd = (int32_t)GETUPTIMEMS();
 }
 

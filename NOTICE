@@ -8,7 +8,8 @@ Orcs & Elves N64 Port is licensed under GPL-3.0 (see LICENSE).
 * miniz (core/src/third_party/miniz.h)
     Rich Geldreich et al. MIT / public domain. Copied from
     BigChat88/N64DoomRPGPort, with its SDL calls replaced by the C library.
-* The two-pixels-at-once RGB565 conversion and the SRAM approach follow
+* The two-pixels-at-once RGB565 conversion the SRAM approach, the sound
+    headroom, the display pacing and the frame profiler follow
     BigChat88/N64DoomRPGPort. GPL-3.0.
 * libdragon (core/libdragon/, submodule): n64brew/libdragon. Unlicense.
 * The project layout, release workflow and build-tools.sh are adapted from

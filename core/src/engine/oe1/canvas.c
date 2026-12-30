@@ -1044,7 +1044,14 @@ void Canvas_backToMain(Canvas *canvas, int load)
 		return;
 	}
 	if (!canvas->skipIntro) {
+#ifdef OE_N64
+		/* a console has its sound on: go straight to the main menu, like
+		 * N64DoomRPGPort (the options menu can still turn it off) */
+		canvas->app->sound->enabled = 1;
+		MenuSystem_setMenu(canvas->app->menuSystem, 1);
+#else
 		MenuSystem_setMenu(canvas->app->menuSystem, 0xe); /* "Enable sounds?" */
+#endif
 		return;
 	}
 	if (Game_hasSaveData(canvas->game) && App_getConfigInt(canvas->app, "loadSaveGame", 0)) {

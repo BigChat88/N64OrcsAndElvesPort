@@ -10,6 +10,9 @@
 
 static int displayUp, skipPresent;
 
+static volatile uint32_t vblanks;
+static void onVblank(void) { vblanks++; }
+
 int Plat_init(int w, int h, const char *title)
 {
 	(void)w;
@@ -19,6 +22,7 @@ int Plat_init(int w, int h, const char *title)
 		resolution_t res = RESOLUTION_320x240;
 		res.overscan_margin = VI_CRT_MARGIN; /* the HUD draws right up to the edges */
 		display_init(res, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_RESAMPLE);
+		register_VI_handler(onVblank);
 	}
 	displayUp = 1;
 	return 0;
@@ -40,13 +44,33 @@ uint16_t *N64_beginView(uint16_t *fb, int bytes)
 
 uint16_t *N64_endView(uint16_t *fb) { return CachedAddr(fb); }
 
-/* RGB565 -> RGBA5551, two pixels per store (the frame buffer is uncached). */
-static void blit565(uint32_t *restrict d, const uint32_t *restrict s, int words)
+/* RGB565 -> RGBA5551, four pixels per store (the frame buffer is uncached). */
+static void blit565(uint64_t *restrict d, const uint64_t *restrict s, int count)
 {
-	while (words--) {
-		uint32_t p = *s++;
-		*d++ = (p & 0xFFC0FFC0u) | ((p & 0x001F001Fu) << 1) | 0x00010001u;
+	const uint64_t rg = 0xFFC0FFC0FFC0FFC0ull, b = 0x001F001F001F001Full, a = 0x0001000100010001ull;
+	for (; count >= 4; count -= 4, s += 4, d += 4) {
+		uint64_t p0 = s[0], p1 = s[1], p2 = s[2], p3 = s[3];
+		d[0] = (p0 & rg) | (p0 & b) << 1 | a;
+		d[1] = (p1 & rg) | (p1 & b) << 1 | a;
+		d[2] = (p2 & rg) | (p2 & b) << 1 | a;
+		d[3] = (p3 & rg) | (p3 & b) << 1 | a;
 	}
+}
+
+/* A buffer the video interface has just let go can still be on its way to the
+ * screen in ares: give it one more field. Only happens when the game is faster
+ * than the display. From pd_video.c in N64DoomRPGPort. */
+static surface_t *freeBuffer(void)
+{
+	surface_t *fb = display_try_get();
+	if (!fb) {
+		uint32_t v;
+		fb = display_get();
+		v = vblanks;
+		while (vblanks == v)
+			;
+	}
+	return fb;
 }
 
 void Plat_present(const uint16_t *fb, int pitch)
@@ -55,11 +79,16 @@ void Plat_present(const uint16_t *fb, int pitch)
 	if (skipPresent)
 		return;
 	N64_audioPump();
-	out = display_get();
+	Perf_begin(PERF_WAIT);
+	out = freeBuffer();
+	Perf_end(PERF_WAIT);
+	Perf_begin(PERF_PRESENT);
 	for (int y = 0; y < SCREEN_H; y++)
-		blit565((uint32_t *)((uint8_t *)out->buffer + y * out->stride),
-		        (const uint32_t *)(const void *)(fb + y * pitch), SCREEN_W / 2);
+		blit565((uint64_t *)((uint8_t *)out->buffer + y * out->stride),
+		        (const uint64_t *)(const void *)(fb + y * pitch), SCREEN_W / 4);
 	display_show(out);
+	Perf_end(PERF_PRESENT);
+	Perf_frame();
 	N64_audioPump();
 }
 

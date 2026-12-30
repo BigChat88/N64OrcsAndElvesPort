@@ -16,7 +16,7 @@
 #ifdef OE_SCRIPT
 /* Test builds (make SCRIPT=1): play "ms key" lines from rom:/script.txt, where
  * key is an AVK code in hex, "map N" loads a map, "sram" re-reads the save,
- * "god" makes the player invulnerable, "shot" pauses for a picture. */
+ * "perf" logs the time per phase, "god" makes the player invulnerable, "shot" pauses for a picture. */
 #include <malloc.h>
 static void run_script(Applet *app)
 {
@@ -56,7 +56,17 @@ static void run_script(Applet *app)
 		       (int)(app->render->profFlats - app->render->profStart),
 		       (int)(mi.uordblks >> 10), ticks);
 		renders = renderMs = worst = 0;
+		Perf_report();
 		wait_ms(2500);
+		Perf_report();
+	} else if (!strcmp(cmd, "verify")) {
+		extern int N64_verify, N64_verified, N64_differ, N64_fallbacks;
+		debugf("VERIFY views=%d differ=%d fallbacks=%d\n", N64_verified, N64_differ, N64_fallbacks);
+		N64_verify = 1;
+	} else if (!strcmp(cmd, "perf")) {
+		debugf("map=%d pos=%d,%d ang=%d ", (int)cv->mapId, (int)(cv->destX >> 6), (int)(cv->destY >> 6),
+		       (int)(cv->destAngle & 0x3ff));
+		Perf_report();
 	} else if (!strcmp(cmd, "god")) {
 		app->player->god = 1;
 	} else if (!strcmp(cmd, "sram")) {

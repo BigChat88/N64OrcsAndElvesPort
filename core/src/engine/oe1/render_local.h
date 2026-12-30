@@ -80,6 +80,18 @@ static inline uint16_t *Render_viewPixel(Render *r, int x, int y)
 	return r->framebuffer + rmul(Render_pitch(r), y) + x;
 }
 
+#ifdef OE_N64
+/* Rows of each view column covered by opaque walls this frame: one range
+ * [top, bottom) that touches the horizon, and possibly a separate one above it
+ * (the wall over a doorway). The floor and ceiling fill only the rest. */
+#define MAX_VIEW_W 320
+#define MAX_VIEW_H 240
+extern int flatGaps; /* a wall left a gap this scheme cannot describe */
+void Render_coverColumn(int x, int top, int bottom);
+void Render_beginGaps(Render *render);
+void Render_fillGaps(Render *render);
+#endif
+
 /* render_span.c: make Render.dib describe Brew_screen() (the original
  * QueryInterface'd the device bitmap for its IDIB once, in Render_startup).
  * Allocates the IDIB on first use. */

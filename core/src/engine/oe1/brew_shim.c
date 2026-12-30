@@ -89,8 +89,19 @@ int IBITMAP_FillRect(IBitmap *b, const AEERect *rc, NativeColor c, int rop) {
     return SUCCESS;
   for (int j = 0; j < h; j++) {
     uint16_t *p = b->px + (y + j) * b->pitch + x;
+#ifdef OE_N64
+    int i = 0;
+    uint64_t c4 = (c & 0xffff) * 0x0001000100010001ull;
+    for (; i < w && ((uintptr_t)(p + i) & 7); i++)
+      p[i] = (uint16_t)c;
+    for (; i + 4 <= w; i += 4)
+      *(uint64_t *)(void *)(p + i) = c4;
+    for (; i < w; i++)
+      p[i] = (uint16_t)c;
+#else
     for (int i = 0; i < w; i++)
       p[i] = (uint16_t)c;
+#endif
   }
   return SUCCESS;
 }
@@ -137,7 +148,31 @@ int IBITMAP_BltIn(IBitmap *dst, int xDst, int yDst, int dx, int dy,
     uint16_t *d = dst->px + (yDst + j) * dst->pitch + xDst;
     if (rop == AEE_RO_TRANSPARENT) {
       uint16_t key = (uint16_t)src->transparent;
-      for (i = 0; i < dx; i++)
+      i = 0;
+#ifdef OE_N64
+      if ((((uintptr_t)s ^ (uintptr_t)d) & 2) == 0) {
+        uint32_t key2 = key * 0x10001u;
+        if (((uintptr_t)s & 2) && dx > 0) {
+          if (s[0] != key)
+            d[0] = s[0];
+          i = 1;
+        }
+        for (; i + 2 <= dx; i += 2) {
+          uint32_t p = *(const uint32_t *)(const void *)(s + i);
+          if (p == key2)
+            continue;
+          if ((p >> 16) != key && (p & 0xffff) != key) {
+            *(uint32_t *)(void *)(d + i) = p;
+            continue;
+          }
+          if ((p >> 16) != key)
+            d[i] = (uint16_t)(p >> 16);
+          else
+            d[i + 1] = (uint16_t)p;
+        }
+      }
+#endif
+      for (; i < dx; i++)
         if (s[i] != key)
           d[i] = s[i];
     } else {
