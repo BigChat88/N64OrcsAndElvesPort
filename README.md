@@ -5,16 +5,17 @@ engine in [sweetpalma/orcs-and-elves-vita](https://github.com/sweetpalma/orcs-an
 
 **No game data is included.** You supply your own copy of the BREW release.
 
-## Status: early prototype
+## Status: playable prototype
 
-| | |
-|---|---|
-| Whole OE1 engine compiles and links for the N64 | done |
-| ROM boots in ares | done |
-| Archive reading, SRAM saves, sound, video output | pass the self-test ROM in ares |
-| **The game itself with real data** | **not tested yet** |
-| Real console / flashcart | not tested yet |
-| Speed of the 3D view | not measured yet |
+Tested in ares with the real game data, using scripted and random input:
+
+- Menus, story, dialogs, combat, shop, cutscenes, automap and death all work.
+- All nine maps (6000 to 6008) load and run.
+- Saving and loading work, also after restarting the emulator.
+- Drawing the 3D view takes 20 to 86 ms depending on the scene.
+
+Not done yet: a full playthrough, a listening check of the sound, and a test on
+a real console or flashcart.
 
 The Vita port's remastered lighting is left out: it needs about 19 MB of RAM.
 Orcs & Elves II is not included yet.
@@ -38,6 +39,7 @@ Put these two files in `data/`:
 ```sh
 make            # oe1.z64
 make test       # tests on the PC
+make SCRIPT=file BUILD_DIR=build-script   # scripted test build, see src/port/main.c
 make selftest   # selftest.z64: tests the port on a console, no game data needed
 ```
 

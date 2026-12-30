@@ -15,8 +15,11 @@ int Plat_init(int w, int h, const char *title)
 	(void)w;
 	(void)h;
 	(void)title;
-	if (!displayUp)
-		display_init(RESOLUTION_320x240, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_RESAMPLE);
+	if (!displayUp) {
+		resolution_t res = RESOLUTION_320x240;
+		res.overscan_margin = VI_CRT_MARGIN; /* the HUD draws right up to the edges */
+		display_init(res, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_RESAMPLE);
+	}
 	displayUp = 1;
 	return 0;
 }
@@ -28,6 +31,14 @@ int OE_shouldSkipPresent(void) { return skipPresent; }
 void OE_captureWorld(const int16_t *rect) { (void)rect; }
 void OE_captureRenderedWorld(Render *render) { (void)render; }
 void OE_invalidateLighting(void) {}
+
+uint16_t *N64_beginView(uint16_t *fb, int bytes)
+{
+	data_cache_hit_writeback_invalidate(fb, (unsigned long)bytes);
+	return UncachedAddr(fb);
+}
+
+uint16_t *N64_endView(uint16_t *fb) { return CachedAddr(fb); }
 
 /* RGB565 -> RGBA5551, two pixels per store (the frame buffer is uncached). */
 static void blit565(uint32_t *restrict d, const uint32_t *restrict s, int words)

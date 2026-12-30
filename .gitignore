@@ -1,4 +1,4 @@
-/build/
+/build*/
 /filesystem/
 *.z64
 # Copyrighted game files: never commit them.

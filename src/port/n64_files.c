@@ -177,6 +177,7 @@ static int store(void)
 	}
 	memcpy(image, "OEN64SV1", 8);
 	put32(image + 8, (uint32_t)crc32(0, image + HEADER, SAVE_SRAM_SIZE - HEADER));
+	fprintf(stderr, "save: %d of %d bytes of SRAM used\n", o, SAVE_SRAM_SIZE);
 	if (!SaveHw_write(image)) {
 		fprintf(stderr, "save: SRAM did not keep the data\n");
 		return 0;

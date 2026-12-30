@@ -1,6 +1,7 @@
 /* Console host loop: plays the BREW shell around the applet (keys, repeat and
  * the 15 ms timer), like the upstream PC and Vita loops. */
 #include <libdragon.h>
+#include <stdio.h>
 
 #include "game.h"
 #include "n64_port.h"
@@ -11,6 +12,66 @@
 #define KEY_REPEAT_RATE 80
 #define KB_AUTOREPEAT 0x40
 #define MAX_CATCH_UP 4 /* ticks per drawn frame when drawing is slow */
+
+#ifdef OE_SCRIPT
+/* Test builds (make SCRIPT=file): play "ms key" lines from rom:/script.txt, where
+ * key is an AVK code in hex, "map N" loads a map, "sram" re-reads the save,
+ * "god" makes the player invulnerable, "shot" pauses for a picture. */
+#include <malloc.h>
+static void run_script(Applet *app)
+{
+	static FILE *f;
+	static uint32_t due, renders, renderMs, worst, ticks;
+	static int have, lastRender;
+	static char cmd[32];
+	Canvas *cv = app->canvas;
+	ticks++;
+	if (cv->renderEnd != lastRender) {
+		uint32_t d = (uint32_t)(cv->renderEnd - cv->renderStart);
+		lastRender = cv->renderEnd;
+		renders++;
+		renderMs += d;
+		if (d > worst)
+			worst = d;
+	}
+	if (!f) {
+		f = fopen("rom:/script.txt", "r");
+		due = Plat_uptimeMs();
+	}
+	if (!have) {
+		unsigned wait;
+		if (!f || fscanf(f, "%u %31[^\n]", &wait, cmd) != 2)
+			return;
+		due = Plat_uptimeMs() + wait;
+		have = 1;
+	}
+	if ((int32_t)(Plat_uptimeMs() - due) < 0)
+		return;
+	have = 0;
+	if (!strcmp(cmd, "shot")) {
+		struct mallinfo mi = mallinfo();
+		debugf("SHOT state=%d map=%d pos=%d,%d ang=%d hp=%d renders=%lu avg=%lums worst=%lums flats=%dms heap=%dK ticks=%lu\n",
+		       (int)cv->state, (int)cv->mapId, (int)(cv->destX >> 6), (int)(cv->destY >> 6), (int)(cv->destAngle & 0x3ff),
+		       (int)app->player->ce.health, renders, renders ? renderMs / renders : 0, worst,
+		       (int)(app->render->profFlats - app->render->profStart),
+		       (int)(mi.uordblks >> 10), ticks);
+		renders = renderMs = worst = 0;
+		wait_ms(2500);
+	} else if (!strcmp(cmd, "god")) {
+		app->player->god = 1;
+	} else if (!strcmp(cmd, "sram")) {
+		Save_init(); /* as if the console had been switched off and on */
+		debugf("SRAM Config=%d SaveData=%d\n", IFILEMGR_Test(app->fileMgr, "Config") == SUCCESS,
+		       IFILEMGR_Test(app->fileMgr, "SaveData") == SUCCESS);
+	} else if (!strncmp(cmd, "map ", 4)) {
+		Canvas_loadMap(cv, atoi(cmd + 4), 1);
+	} else {
+		int k = (int)strtol(cmd, NULL, 16);
+		Applet_HandleEvent(app, EVT_KEY, k, 0);
+		Applet_HandleEvent(app, EVT_KEY_RELEASE, k, 0);
+	}
+}
+#endif
 
 int main(void)
 {
@@ -69,6 +130,9 @@ int main(void)
 			nextTick += TICK_MS;
 			N64_setSkipPresent(left > 1 && (int32_t)(now - nextTick) >= 0);
 			Applet_Tick(app);
+#ifdef OE_SCRIPT
+			run_script(app);
+#endif
 		}
 		N64_setSkipPresent(0);
 		if ((int32_t)(now - nextTick) >= 0) /* too far behind (map load): do not chase it */

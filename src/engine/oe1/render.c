@@ -955,6 +955,12 @@ void Render_render(Render *render, int viewX, int viewY, int viewZ, int angle) {
     return;
 
   BrewLight_begin(render);
+#ifdef OE_N64
+  /* The view is mostly written, one column at a time: every pixel would miss the
+   * 8 KB data cache and first load a line it is about to overwrite. Draw it
+   * through the uncached alias instead. */
+  render->framebuffer = N64_beginView(render->framebuffer, Render_pitch(render) * 2 * render->viewH);
+#endif
   RenderHw_beginFrame(
       render); /* port: the frame for the GPU as well (render_hw.c) */
   Render_clearColumnZ(render);
@@ -980,5 +986,8 @@ void Render_render(Render *render, int viewX, int viewY, int viewZ, int angle) {
                   (uint32_t)rshl(render->viewX >> 6, 16) |
                   (uint32_t)rshl(render->viewY >> 6, 24));
   Hw_endScene();
+#ifdef OE_N64
+  render->framebuffer = N64_endView(render->framebuffer);
+#endif
   OE_captureRenderedWorld(render);
 }

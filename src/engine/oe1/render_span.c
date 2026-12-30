@@ -50,6 +50,33 @@ void Render_syncScreenDib(Render *r) {
 /* 0x00029834 blend 0: plain copy (unrolled 8x in the original) */
 void Span_drawNormal(void *rv, int x, int y, long long u, int du, int n) {
   SPAN_SETUP(rv);
+#ifdef OE_N64
+  /* same texels with 32-bit stepping: the whole part of u moves to the pointer */
+  const uint8_t *tex = texels + (int32_t)(u >> 12);
+  int32_t f = (int32_t)(u & 0xfff);
+  for (; n >= 4; n -= 4) {
+    uint16_t a = pal[tex[f >> 12]], b, c, d;
+    f += du;
+    b = pal[tex[f >> 12]];
+    f += du;
+    c = pal[tex[f >> 12]];
+    f += du;
+    d = pal[tex[f >> 12]];
+    f += du;
+    dst[0] = a;
+    dst[stride] = b;
+    dst += stride * 2;
+    dst[0] = c;
+    dst[stride] = d;
+    dst += stride * 2;
+  }
+  for (; n > 0; n--) {
+    *dst = pal[tex[f >> 12]];
+    f += du;
+    dst += stride;
+  }
+  return;
+#endif
 
   while (--n >= 0) {
     *dst = SPAN_TEXEL();
@@ -335,6 +362,34 @@ void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
 
   if (perTile == 0)
     flat = tiles[0];
+#ifdef OE_N64
+#define FLAT_TILE() (tiles[(((uint32_t)u & 0x7ffffff) >> 22) + (((uint32_t)v >> 17) & 0x3e0)])
+#define FLAT_TEXEL() (flat[(((uint32_t)u & 0x3fffff) >> 16) + (((uint32_t)v >> 10) & 0xfc0)])
+  /* two pixels per store */
+  if (count > 0 && ((uintptr_t)dst & 2)) {
+    if (perTile != 0)
+      flat = FLAT_TILE();
+    *dst++ = FLAT_TEXEL();
+    u += du;
+    v += dv;
+    count--;
+  }
+  for (; count >= 2; count -= 2) {
+    uint32_t p;
+    if (perTile != 0)
+      flat = FLAT_TILE();
+    p = (uint32_t)FLAT_TEXEL() << 16;
+    u += du;
+    v += dv;
+    if (perTile != 0)
+      flat = FLAT_TILE();
+    p |= FLAT_TEXEL();
+    u += du;
+    v += dv;
+    *(uint32_t *)(void *)dst = p;
+    dst += 2;
+  }
+#endif
   while (--count >= 0) {
     if (perTile != 0)
       flat = tiles[(((uint32_t)u & 0x7ffffff) >> 22) +

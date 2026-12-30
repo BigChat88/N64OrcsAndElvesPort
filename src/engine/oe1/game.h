@@ -52,6 +52,10 @@ void OE_captureWorld(const int16_t *rect);
 void OE_captureRenderedWorld(Render *render);
 void OE_invalidateLighting(void);
 int OE_shouldSkipPresent(void);
+#ifdef OE_N64
+uint16_t *N64_beginView(uint16_t *fb, int bytes);
+uint16_t *N64_endView(uint16_t *fb);
+#endif
 #ifdef OE_N64 /* no remastered lighting: compile the per-span hooks away */
 #define BrewLight_begin(...) ((void)0)
 #define BrewLight_floor(...) ((void)0)
