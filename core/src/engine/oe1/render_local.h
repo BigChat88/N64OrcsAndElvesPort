@@ -88,6 +88,9 @@ static inline uint16_t *Render_viewPixel(Render *r, int x, int y)
 #define MAX_VIEW_H 240
 extern int flatGaps; /* a wall left a gap this scheme cannot describe */
 void Render_coverColumn(int x, int top, int bottom);
+/* The rows shake alone leaves open: a letterbox narrows clipY0/clipY1 further. */
+extern int viewOpenY0, viewOpenY1;
+void Render_markFlats(Render *render);
 void Render_beginGaps(Render *render);
 void Render_fillGaps(Render *render);
 #endif

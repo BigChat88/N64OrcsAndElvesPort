@@ -345,6 +345,93 @@ void *Render_setPalette(Render *render, int pal, int mode) {
  * Floor and ceiling
  * ==================================================================== */
 
+#ifdef OE_N64
+  int viewOpenY0, viewOpenY1;
+
+  /* 1 for tiles whose eight neighbours have the same flat (the map wraps). */
+  static uint8_t flatSame[0x800];
+
+  void Render_markFlats(Render * render) {
+    for (int layer = 0; layer < 0x800; layer += 0x400)
+      for (int t = 0; t < 0x400; t++) {
+        const uint16_t *flat = render->flatTile[layer + t];
+        int same = 1;
+        for (int n = 0; n < 9 && same; n++) {
+          int tx = (t + n % 3 - 1) & 0x1f, ty = ((t >> 5) + n / 3 - 1) & 0x1f;
+          same = render->flatTile[layer + ty * 32 + tx] == flat;
+        }
+        flatSame[layer + t] = (uint8_t)same;
+      }
+  }
+
+#define FLAT_INDEX() ((((uint32_t)u & 0x7ffffff) >> 22) + (((uint32_t)v >> 17) & 0x3e0))
+#define FLAT_TEXEL(f) ((f)[(((uint32_t)u & 0x3fffff) >> 16) + (((uint32_t)v >> 10) & 0xfc0)])
+#define FLAT_STEP() (u += du, v += dv)
+
+  static void flatRun(uint16_t *dst, uint16_t *const *tiles, const uint8_t *same,
+                      int u, int v, int du, int dv, int count, int perTile) {
+    uint32_t step = (uint32_t)(du < 0 ? -(uint32_t)du : (uint32_t)du);
+    uint32_t dvAbs = (uint32_t)(dv < 0 ? -(uint32_t)dv : (uint32_t)dv);
+    int block = 64;
+
+    for (; count > 0 && ((uintptr_t)dst & 7); count--) {
+      *dst++ = FLAT_TEXEL(perTile ? tiles[FLAT_INDEX()] : tiles[0]);
+      FLAT_STEP();
+    }
+    if (dvAbs > step)
+      step = dvAbs;
+    /* A block moves at most one tile, so from a tile whose neighbours look alike
+     * the flat cannot change within it. Rows near the horizon step too far. */
+    if (step >= 1u << 22)
+      block = 0;
+    while (block && step * (uint32_t)block > 1u << 22)
+      block >>= 1;
+    if (!perTile)
+      block = 1024;
+
+    while (count >= 4) {
+      int n = block >= 4 && block < count ? block : count;
+      int t = perTile ? FLAT_INDEX() : 0;
+      n &= ~3;
+      count -= n;
+      if (block >= 4 && (!perTile || same[t])) {
+        const uint16_t *flat = tiles[t];
+        for (; n > 0; n -= 4) {
+          uint32_t left, right;
+          left = FLAT_TEXEL(flat);
+          FLAT_STEP();
+          left = left << 16 | FLAT_TEXEL(flat);
+          FLAT_STEP();
+          right = FLAT_TEXEL(flat);
+          FLAT_STEP();
+          right = right << 16 | FLAT_TEXEL(flat);
+          FLAT_STEP();
+          *(uint64_t *)(void *)dst = (uint64_t)left << 32 | right;
+          dst += 4;
+        }
+      } else {
+        for (; n > 0; n -= 4) {
+          uint32_t left, right;
+          left = FLAT_TEXEL(tiles[FLAT_INDEX()]);
+          FLAT_STEP();
+          left = left << 16 | FLAT_TEXEL(tiles[FLAT_INDEX()]);
+          FLAT_STEP();
+          right = FLAT_TEXEL(tiles[FLAT_INDEX()]);
+          FLAT_STEP();
+          right = right << 16 | FLAT_TEXEL(tiles[FLAT_INDEX()]);
+          FLAT_STEP();
+          *(uint64_t *)(void *)dst = (uint64_t)left << 32 | right;
+          dst += 4;
+        }
+      }
+    }
+    for (; count > 0; count--) {
+      *dst++ = FLAT_TEXEL(perTile ? tiles[FLAT_INDEX()] : tiles[0]);
+      FLAT_STEP();
+    }
+  }
+#endif
+
 /* 0x00014790 One horizontal run of floor/ceiling. `tex` is the 32x32 tile map
  * of 64x64 RGB565 flats (uint16_t *[1024]); u/v are world 16.16 positions.
  * perTile = 0 means the whole plane uses one flat (tex[0]). */
@@ -358,61 +445,9 @@ void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
   if (perTile == 0)
     flat = tiles[0];
 #ifdef OE_N64
-#define FLAT_TILE() (tiles[(((uint32_t)u & 0x7ffffff) >> 22) + (((uint32_t)v >> 17) & 0x3e0)])
-#define FLAT_TEXEL() (flat[(((uint32_t)u & 0x3fffff) >> 16) + (((uint32_t)v >> 10) & 0xfc0)])
-  /* two pixels per store */
-  if (count > 0 && ((uintptr_t)dst & 2)) {
-    if (perTile != 0)
-      flat = FLAT_TILE();
-    *dst++ = FLAT_TEXEL();
-    u += du;
-    v += dv;
-    count--;
-  }
-  /* two per register, four per store: every store is a bus write of its own */
-  if (count >= 2 && ((uintptr_t)dst & 4)) {
-    uint32_t p;
-    if (perTile != 0)
-      flat = FLAT_TILE();
-    p = (uint32_t)FLAT_TEXEL() << 16;
-    u += du;
-    v += dv;
-    if (perTile != 0)
-      flat = FLAT_TILE();
-    p |= FLAT_TEXEL();
-    u += du;
-    v += dv;
-    *(uint32_t *)(void *)dst = p;
-    dst += 2;
-    count -= 2;
-  }
-  for (; count >= 4; count -= 4) {
-    uint64_t p = 0;
-    for (int i = 0; i < 4; i++) {
-      if (perTile != 0)
-        flat = FLAT_TILE();
-      p = p << 16 | FLAT_TEXEL();
-      u += du;
-      v += dv;
-    }
-    *(uint64_t *)(void *)dst = p;
-    dst += 4;
-  }
-  for (; count >= 2; count -= 2) {
-    uint32_t p;
-    if (perTile != 0)
-      flat = FLAT_TILE();
-    p = (uint32_t)FLAT_TEXEL() << 16;
-    u += du;
-    v += dv;
-    if (perTile != 0)
-      flat = FLAT_TILE();
-    p |= FLAT_TEXEL();
-    u += du;
-    v += dv;
-    *(uint32_t *)(void *)dst = p;
-    dst += 2;
-  }
+  flatRun(dst, tiles, tiles - render->flatTile == 0 ? flatSame : flatSame + 0x400,
+          u, v, du, dv, count, perTile);
+  return;
 #endif
   while (--count >= 0) {
     if (perTile != 0)
@@ -483,7 +518,9 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
    * [horizon, y1). */
   static void flatRows(const Render *render, int *y0, int *horizon, int *y1) {
     *y0 = render->clipY0;
-    *y1 = render->clipY1 - *y0;
+    *y1 = viewOpenY1 - viewOpenY0;
+    if (render->clipY1 < viewOpenY1 && *y1 > render->clipY1)
+      *y1 = render->clipY1; /* letterbox */
     *horizon = render->halfH < *y1 ? render->halfH : *y1;
     if (*horizon < *y0)
       *horizon = *y0;

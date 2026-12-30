@@ -786,7 +786,13 @@ void Canvas_run(Canvas *canvas)
 		drawDebugOverlays(canvas);
 
 	canvas->flipStart = (int32_t)GETUPTIMEMS();
+#ifdef OE_N64
+	N64_presentLater = 1;
 	IDISPLAY_Update();
+	N64_presentLater = 0;
+#else
+	IDISPLAY_Update();
+#endif
 	app = canvas->app;
 	if (app->deviceBitmap) {
 		/* the original "filled" the device bitmap with raster op 7 after the update */

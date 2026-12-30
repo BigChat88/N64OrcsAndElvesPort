@@ -208,6 +208,9 @@ def main() -> None:
         game = load_game(args.game)
         for name, blob in game.items():
             (fsroot / name).write_bytes(blob)
+        intro = HERE / "vendor" / "fs" / "intro"
+        if intro.is_dir():  # the libdragon animation; the game does without it
+            shutil.copytree(intro, fsroot / "intro", ignore=shutil.ignore_patterns("*.md"))
         if args.script:
             shutil.copyfile(args.script, fsroot / "script.txt")
 

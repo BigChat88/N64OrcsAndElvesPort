@@ -9,7 +9,7 @@ N64_ROM_SAVETYPE = sram256k
 # 16 KB instruction cache instead of evicting one another.
 HOT = src/engine/oe1/render.c src/engine/oe1/render_span.c src/engine/oe1/render_sprite.c
 SRC = $(HOT) $(filter-out $(HOT),$(wildcard src/engine/oe1/*.c)) src/engine/moddata.c $(wildcard src/port/*.c)
-OBJS = $(SRC:%.c=$(BUILD_DIR)/%.o)
+OBJS = $(SRC:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/src/port/rsp_blit565.o
 
 # int32_t is "long" here and "int" upstream, and the engine mixes
 # both through pointers: allow it, and keep the optimizer from assuming they never alias.
@@ -23,8 +23,8 @@ $(BUILD_DIR)/src/port/n64_bar.o: CFLAGS += -Wno-unused-function
 all: engine
 .PHONY: all engine test selftest clean
 
-# make SCRIPT=1 BUILD_DIR=build-script engine: scripted test build, see main.c
-# (pack it with build_rom.py --engine-dir core/build-script --script FILE).
+# make SCRIPT=1 BUILD_DIR=build_script engine: scripted test build, see main.c
+# (pack it with build_rom.py --engine-dir core/build_script --script FILE).
 ifneq ($(SCRIPT),)
 CFLAGS += -DOE_SCRIPT
 endif
@@ -60,6 +60,7 @@ $(BUILD_DIR)/selftest.dfs: tests/make_bar.py tests/make_wav.py
 	python3 tests/make_bar.py $(BUILD_DIR)/stfs/test.bar
 	python3 tests/make_wav.py $(BUILD_DIR)/stwav/1.wav
 	$(N64_AUDIOCONV) --wav-compress 1 -o $(BUILD_DIR)/stfs/snd $(BUILD_DIR)/stwav/1.wav
+	cp -r ../app/vendor/fs/intro $(BUILD_DIR)/stfs/
 	$(N64_MKDFS) $@ $(BUILD_DIR)/stfs
 $(BUILD_DIR)/selftest.elf: $(filter-out $(BUILD_DIR)/src/port/main.o,$(OBJS)) $(BUILD_DIR)/tests/selftest_main.o
 selftest.z64: N64_ROM_TITLE = "O&E self-test"

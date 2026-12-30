@@ -10,6 +10,10 @@
 
 static int displayUp, skipPresent;
 
+/* the screen copy: see startBlit */
+DEFINE_RSP_UCODE(rsp_blit565);
+static uint32_t blitId;
+
 static volatile uint32_t vblanks;
 static void onVblank(void) { vblanks++; }
 
@@ -23,6 +27,8 @@ int Plat_init(int w, int h, const char *title)
 		res.overscan_margin = VI_CRT_MARGIN; /* the HUD draws right up to the edges */
 		display_init(res, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_RESAMPLE);
 		register_VI_handler(onVblank);
+		rspq_init();
+		blitId = rspq_overlay_register(&rsp_blit565);
 	}
 	displayUp = 1;
 	return 0;
@@ -36,6 +42,9 @@ void OE_captureWorld(const int16_t *rect) { (void)rect; }
 void OE_captureRenderedWorld(Render *render) { (void)render; }
 void OE_invalidateLighting(void) {}
 
+int N64_letterbox;
+int N64_presentLater;
+
 uint16_t *N64_beginView(uint16_t *fb, int bytes)
 {
 	data_cache_hit_writeback_invalidate(fb, (unsigned long)bytes);
@@ -44,17 +53,35 @@ uint16_t *N64_beginView(uint16_t *fb, int bytes)
 
 uint16_t *N64_endView(uint16_t *fb) { return CachedAddr(fb); }
 
-/* RGB565 -> RGBA5551, four pixels per store (the frame buffer is uncached). */
-static void blit565(uint64_t *restrict d, const uint64_t *restrict s, int count)
+/* The RSP turns the engine's RGB565 frame into the display's RGBA5551. */
+surface_t *N64_lastShown; /* for the self-test */
+static surface_t *blitting; /* shown once the RSP is through with it */
+static rspq_syncpoint_t blitDone;
+
+static void startBlit(surface_t *out, const uint16_t *fb)
 {
-	const uint64_t rg = 0xFFC0FFC0FFC0FFC0ull, b = 0x001F001F001F001Full, a = 0x0001000100010001ull;
-	for (; count >= 4; count -= 4, s += 4, d += 4) {
-		uint64_t p0 = s[0], p1 = s[1], p2 = s[2], p3 = s[3];
-		d[0] = (p0 & rg) | (p0 & b) << 1 | a;
-		d[1] = (p1 & rg) | (p1 & b) << 1 | a;
-		d[2] = (p2 & rg) | (p2 & b) << 1 | a;
-		d[3] = (p3 & rg) | (p3 & b) << 1 | a;
-	}
+	enum { ROWS = 16 }; /* per command: the sound gets its turn in between */
+	/* what the HUD drew may still be in the cache: write all of it back */
+	data_cache_index_writeback_invalidate(KSEG0_START_ADDR, 8 * 1024);
+	for (int y = 0; y < SCREEN_H; y += ROWS)
+		rspq_write(blitId, 0, PhysicalAddr((uint8_t *)out->buffer + y * out->stride),
+		           PhysicalAddr(fb + y * SCREEN_W), ROWS);
+	blitDone = rspq_syncpoint_new();
+	rspq_flush();
+	blitting = out;
+}
+
+/* The engine's frame must not change while it is being copied. */
+void N64_finishPresent(void)
+{
+	if (!blitting)
+		return;
+	Perf_begin(PERF_PRESENT);
+	rspq_syncpoint_wait(blitDone);
+	display_show(blitting);
+	N64_lastShown = blitting;
+	blitting = NULL;
+	Perf_end(PERF_PRESENT);
 }
 
 /* A buffer the video interface has just let go can still be on its way to the
@@ -78,16 +105,15 @@ void Plat_present(const uint16_t *fb, int pitch)
 	surface_t *out;
 	if (skipPresent)
 		return;
+	N64_finishPresent();
 	N64_audioPump();
 	Perf_begin(PERF_WAIT);
 	out = freeBuffer();
 	Perf_end(PERF_WAIT);
-	Perf_begin(PERF_PRESENT);
-	for (int y = 0; y < SCREEN_H; y++)
-		blit565((uint64_t *)((uint8_t *)out->buffer + y * out->stride),
-		        (const uint64_t *)(const void *)(fb + y * pitch), SCREEN_W / 4);
-	display_show(out);
-	Perf_end(PERF_PRESENT);
+	(void)pitch; /* always SCREEN_W */
+	startBlit(out, fb);
+	if (!N64_presentLater)
+		N64_finishPresent();
 	Perf_frame();
 	N64_audioPump();
 }
@@ -98,6 +124,7 @@ void N64_fatal(const char *title, const char *msg)
 	int x = 24, y = 56;
 	char c[2] = {0, 0};
 
+	N64_finishPresent();
 	Plat_init(SCREEN_W, SCREEN_H, title);
 	fb = display_get();
 	graphics_fill_screen(fb, graphics_make_color(0, 0, 40, 255));

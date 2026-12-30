@@ -12,8 +12,8 @@ Tested in ares with the real game data, using scripted and random input:
 - Menus, story, dialogs, combat, shop, cutscenes, automap and death all work.
 - All nine maps (6000 to 6008) load and run.
 - Saving and loading work, also after restarting the emulator.
-- In ares, the game runs at about 19 to 29 frames per second in most scenes.
-  The last map is the slowest, at about 10.
+- In ares, the game runs at about 24 to 31 frames per second in most scenes.
+  The last map is the slowest, at about 12 to 17.
 
 Not done yet: a full playthrough, a listening check of the sound, and a test on
 a real console or flashcart.
@@ -58,6 +58,8 @@ Orcs & Elves II is not included yet.
 | C-Up | Quick potion menu | Up |
 | L, R | Previous, next weapon | |
 | Start | Menu | |
+
+A or Start also skips the libdragon animation at power-on.
 
 ## Layout
 

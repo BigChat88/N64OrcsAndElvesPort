@@ -171,8 +171,19 @@ void Canvas_updateMovement(Canvas *cv)
 
 	if (Game_isCinematicActive(cv->game)) {
 		/* scripted camera with letterbox bars */
+#ifdef OE_N64
+		if (cv->state != CS_DIALOG || cv->dialogStyle != 1)
+			N64_letterbox = cv->hud->topBarH * 2 - 4;
+#endif
 		Camera_apply(cv->game->activeCamera);
+#ifdef OE_N64
+		N64_letterbox = 0;
+#endif
 		ParticleSystem_update(cv->particles, 1);
+#ifdef OE_N64
+		if (OE_shouldSkipPresent()) /* catch-up tick, nothing is shown */
+			return;
+#endif
 		if (cv->state != CS_DIALOG || cv->dialogStyle != 1) {
 			int bar;
 			Gfx_setColor(cv->app, 0);

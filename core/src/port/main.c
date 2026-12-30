@@ -98,6 +98,9 @@ int main(void)
 		N64_fatal("EXPANSION PAK REQUIRED", "This game needs 8 MB of memory.");
 	if (dfs_init(DFS_DEFAULT_LOCATION) != DFS_ESUCCESS)
 		N64_fatal("BAD ROM", "The ROM file system is missing.");
+#ifndef OE_SCRIPT
+	N64_playIntro();
+#endif
 	r = Brew_init("rom:", SCREEN_W, SCREEN_H);
 	if (r == -1 || r == -2)
 		N64_fatal("GAME DATA NOT FOUND",
@@ -118,6 +121,7 @@ int main(void)
 		uint32_t now;
 		int n;
 		Plat_pollEvents(ev, 16, &n);
+		N64_finishPresent();
 		for (int i = 0; i < n; i++) {
 			if (ev[i].down) {
 				Applet_HandleEvent(app, EVT_KEY, ev[i].avk, 0);
@@ -139,6 +143,7 @@ int main(void)
 		for (int left = MAX_CATCH_UP; left > 0 && (int32_t)(now - nextTick) >= 0; left--) {
 			nextTick += TICK_MS;
 			N64_setSkipPresent(left > 1 && (int32_t)(now - nextTick) >= 0);
+			N64_finishPresent();
 			Applet_Tick(app);
 #ifdef OE_SCRIPT
 			run_script(app);

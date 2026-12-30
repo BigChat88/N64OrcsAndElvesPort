@@ -534,6 +534,25 @@ int Render_rasterizeWall(Render *render, void *segp) {
   return result;
 }
 
+#ifdef OE_N64
+/* n shape units at scale a in pixels, remembered in the given tables. */
+static inline int spritePixels(const Render *render, int n, int a, int oneScale,
+                               int16_t *pixels, uint8_t *known) {
+  int p;
+  if (oneScale && (unsigned)n <= 0x58 && known[n])
+    return pixels[n];
+  p = (rmul(n, a) / render->spriteScale) >> 1;
+  if (oneScale && (unsigned)n <= 0x58 && p == (int16_t)p) {
+    pixels[n] = (int16_t)p;
+    known[n] = 1;
+  }
+  return p;
+}
+#define PIXELS(n) spritePixels(render, (n), a, oneScale, pixels, known)
+#else
+#define PIXELS(n) ((rmul((n), a) / render->spriteScale) >> 1)
+#endif
+
 /* 0x0000a384 Sprite drawn as a wall segment (billboards and wall-aligned
  * decorations): bitshape column runs scaled by 1/depth. Shapes are 0x58
  * units tall, runs stored bottom-up. Returns 1 if nothing was drawn. */
@@ -553,6 +572,14 @@ int Render_rasterizeWall2(Render *render, void *segp) {
 
   dAdX = rdiv64(rlsl64(seg->y2 - seg->y1, 16), dx);
   dUdX = rdiv64(rlsl64(seg->z2 - seg->z1, 16), dx);
+#ifdef OE_N64
+  /* A billboard has one scale: divide once per height, not per run. */
+  int16_t pixels[0x59];
+  uint8_t known[0x59];
+  const int oneScale = dAdX == 0;
+  if (oneScale)
+    memset(known, 0, sizeof(known));
+#endif
 
   x = (seg->x1 + 0xffff) >> 16;
   xEnd = (seg->x2 + 0xffff) >> 16;
@@ -609,10 +636,10 @@ int Render_rasterizeWall2(Render *render, void *segp) {
       uu = texBase + shape[run + 1];
       runLen = word >> 8;
       run += 2;
-      len = (rmul(runLen, a) / render->spriteScale) >> 1;
+      len = PIXELS(runLen);
       flags = seg->flags;
       k = (flags & LINE_MIRROR) ? start + runLen : 0x58 - start;
-      top = render->halfH - ((rmul(k, a) / render->spriteScale) >> 1) + eyeOfs;
+      top = render->halfH - PIXELS(k) + eyeOfs;
 
       if (!(render->segFlags & 2)) {
         if ((flags & LINE_CLIP_CEIL) && top < ceilY)
@@ -858,15 +885,20 @@ static uint32_t viewSum(const Render *render) {
 }
 static void N64_checkView(Render *render, const int32_t *closed, Node *sentinel) {
   uint32_t fast;
+  int y0 = render->clipY0, y1 = render->clipY1;
   int walls = render->wallsDrawn, f1 = render->f1f198;
   N64_fallbacks += flatGaps;
   if (!N64_verify)
     return;
   fast = viewSum(render);
   memcpy(render->columnZ, closed, (size_t)render->viewW * sizeof(closed[0]));
+  render->clipY0 = viewOpenY0;
+  render->clipY1 = viewOpenY1;
   Render_drawFloorCeiling(render);
   for (Node *leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
     Render_drawLeafLines(render, leaf);
+  render->clipY0 = y0;
+  render->clipY1 = y1;
   render->wallsDrawn = walls;
   render->f1f198 = f1;
   N64_verified++;
@@ -917,8 +949,11 @@ void Render_renderScene(Render *render, int x, int y, int angle) {
     Perf_begin(PERF_FLATS);
     if (!flatGaps)
       Render_fillGaps(render);
-    else
+    else {
+      render->clipY0 = viewOpenY0;
+      render->clipY1 = viewOpenY1;
       Render_drawFloorCeiling(render);
+    }
     Perf_end(PERF_FLATS);
     if (flatGaps) {
       if (render->viewW <= MAX_VIEW_W)
@@ -1192,6 +1227,17 @@ void Render_render(Render *render, int viewX, int viewY, int viewZ, int angle) {
    * 8 KB data cache and first load a line it is about to overwrite. Draw it
    * through the uncached alias instead. */
   render->framebuffer = N64_beginView(render->framebuffer, Render_pitch(render) * 2 * render->viewH);
+  viewOpenY0 = render->clipY0;
+  viewOpenY1 = render->clipY1;
+  if (N64_letterbox > 0) {
+    /* do not draw what the bars of a cutscene are going to cover */
+    int top = canvas->originY + N64_letterbox - render->viewportY - shakeY;
+    int bottom = canvas->originY + canvas->viewH - N64_letterbox - render->viewportY - shakeY;
+    if (top > render->clipY0)
+      render->clipY0 = top;
+    if (bottom < render->clipY1)
+      render->clipY1 = bottom;
+  }
 #endif
   RenderHw_beginFrame(
       render); /* port: the frame for the GPU as well (render_hw.c) */

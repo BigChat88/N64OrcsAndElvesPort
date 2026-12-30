@@ -1120,6 +1120,9 @@ int Render_beginLoadMapData(Render *render)
 			render->flatTile[layer * 0x400 + t] = render->flatTexels + k * 0x1000;
 		}
 	}
+#ifdef OE_N64
+	Render_markFlats(render);
+#endif
 	InputStream_close(&render->mapStream);
 	render->memMap = App_getMemUsed(render->app) + render->memMap - memStart;
 

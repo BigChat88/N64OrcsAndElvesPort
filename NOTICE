@@ -11,6 +11,10 @@ Orcs & Elves N64 Port is licensed under GPL-3.0 (see LICENSE).
 * The two-pixels-at-once RGB565 conversion the SRAM approach, the sound
     headroom, the display pacing and the frame profiler follow
     BigChat88/N64DoomRPGPort. GPL-3.0.
+* libdragon logo animation (core/src/port/n64_intro.c, core/assets/intro/,
+  app/vendor/fs/intro/)
+    From lambertjamesd/n64brew2025 (MIT), by way of 64Doom and
+    BigChat88/N64DoomRPGPort.
 * libdragon (core/libdragon/, submodule): n64brew/libdragon. Unlicense.
 * The project layout, release workflow and build-tools.sh are adapted from
     BigChat88/N64DoomRPGPort. GPL-3.0.

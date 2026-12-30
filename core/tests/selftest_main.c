@@ -65,6 +65,7 @@ int main(void)
 	line("inflate resources", ok);
 	line("save to SRAM", save_round_trip());
 
+	N64_playIntro();
 	Plat_init(SCREEN_W, SCREEN_H, "");
 	Audio_init();
 	Audio_setVolume(0, 80);
@@ -83,6 +84,21 @@ int main(void)
 		for (int x = 0; x < SCREEN_W; x++)
 			Brew_screen()->px[y * SCREEN_W + x] =
 				(uint16_t)(y < 80 ? (x / 10) << 11 : y < 160 ? (x / 5) << 5 : x / 10);
+	/* every RGB565 value through the RSP, against the plain formula */
+	ok = 1;
+	for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+		Brew_screen()->px[i] = (uint16_t)i;
+	{
+		extern surface_t *N64_lastShown;
+		IDISPLAY_Update();
+		for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+			uint16_t c = (uint16_t)i, want = (uint16_t)((c & 0xffc0) | (c & 0x1f) << 1 | 1);
+			const uint16_t *row = (const uint16_t *)((uint8_t *)UncachedAddr(N64_lastShown->buffer) +
+			                                         (i / SCREEN_W) * N64_lastShown->stride);
+			ok &= row[i % SCREEN_W] == want;
+		}
+	}
+	line("RSP copies the picture right", ok);
 	t = (uint32_t)get_ticks_us();
 	for (int i = 0; i < 60; i++)
 		IDISPLAY_Update();
