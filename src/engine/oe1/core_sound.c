@@ -43,6 +43,7 @@ struct IMedia {
 	int channel;               /* mixer channel = Sound channel index */
 	const int16_t *pcm;        /* decoded sound (owned by the PCM cache) */
 	int samples;
+	int resId;                 /* N64: names the wav64 file */
 	int volume;                /* 0..100 (AEE_MAX_VOLUME) */
 	int state;                 /* MM_STATE_READY / MM_STATE_PLAY */
 	Sound *notifyUser;
@@ -61,6 +62,7 @@ typedef struct PcmEntry {
 static PcmEntry pcmCache[256];
 static int pcmCount;
 
+#ifndef OE_N64 /* N64: sounds are streamed from rom:/snd/<id>.wav64 */
 static PcmEntry *pcm_lookup(int resId, const void *data, int size)
 {
 	PcmEntry *e;
@@ -81,6 +83,8 @@ static PcmEntry *pcm_lookup(int resId, const void *data, int size)
 	}
 	return e;
 }
+
+#endif
 
 void SoundMedia_freeCache(void)
 {
@@ -122,8 +126,12 @@ static void media_setVolume(IMedia *m, int volume)
 static void media_play(IMedia *m)
 {
 	Audio_setVolume(m->channel, m->volume);
+#ifdef OE_N64
+	Audio_playRes(m->channel, m->resId);
+#else
 	if (m->pcm && m->samples > 0)
 		Audio_play(m->channel, m->pcm, m->samples, PMD_SAMPLE_RATE, 0);
+#endif
 	m->state = MM_STATE_PLAY;
 }
 
@@ -264,6 +272,15 @@ int Sound_findFreeChannel(Sound *snd)
 /* 0x0001a38c  Point channel `slot` at resource resId (raw, not inflated). */
 void Sound_loadSound(Sound *snd, int slot, short resId)
 {
+#ifdef OE_N64
+	/* the data stays in ROM; the marker keeps the "channel in use" logic */
+	static uint8_t inRom;
+	if (snd->channels[slot].data != NULL)
+		Sound_freeChannel(snd, slot);
+	snd->channels[slot].resId = resId;
+	snd->channels[slot].size = 1;
+	snd->channels[slot].data = &inRom;
+#else
 	InputStream res;
 	if (snd->channels[slot].data != NULL)
 		Sound_freeChannel(snd, slot);
@@ -276,6 +293,7 @@ void Sound_loadSound(Sound *snd, int slot, short resId)
 		snd->channels[slot].data = InputStream_getResData(&res);
 	}
 	InputStream_dtor(&res, 0);
+#endif
 }
 
 /* 0x00020020  New media object for channel ch playing the channel's data. */
@@ -283,7 +301,9 @@ void Sound_createMedia(Sound *snd, int ch)
 {
 	SoundChannel *c = &snd->channels[ch];
 	IMedia *m;
+#ifndef OE_N64
 	PcmEntry *pcm;
+#endif
 	if (c->media) {
 		media_release(c->media);
 		c->media = NULL;
@@ -292,11 +312,15 @@ void Sound_createMedia(Sound *snd, int ch)
 	if (m == NULL)
 		return;
 	/* MM_PARM_MEDIA_DATA = {MMD_BUFFER, data + header length (0 here), size} */
+#ifdef OE_N64
+	m->resId = c->resId;
+#else
 	pcm = pcm_lookup(c->resId, c->data, c->size);
 	if (pcm) {
 		m->pcm = pcm->pcm;
 		m->samples = pcm->samples;
 	}
+#endif
 	media_setVolume(m, snd->volume);
 	m->notify = Sound_mediaNotify; /* IMEDIA_RegisterNotify(Sound_mediaNotify, app->sound) */
 	m->notifyUser = snd->app->sound;

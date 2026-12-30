@@ -88,13 +88,13 @@ void Canvas_setupDialog(Canvas *canvas, char *text, int style, int flags)
 		strncpy(modBuf, text, sizeof(modBuf) - 1);
 		modBuf[sizeof(modBuf) - 1] = '\0';
 		while ((p = strstr(modBuf, "press-ing the # key or by go-ing to the 'View Map' menu en-try (key 0)")) != NULL) {
-			const char *repl = "press-ing SELECT or by go-ing to the 'View Map' menu en-try (START)";
+			const char *repl = "press-ing B or by go-ing to the 'View Map' menu en-try (START)";
 			size_t rlen = strlen(repl), olen = strlen("press-ing the # key or by go-ing to the 'View Map' menu en-try (key 0)");
 			memcpy(p, repl, rlen);
 			memmove(p + rlen, p + olen, strlen(p + olen) + 1);
 		}
 		while ((p = strstr(modBuf, "press-ing the \"9\" key")) != NULL) {
-			const char *repl = "press-ing SQUARE";
+			const char *repl = "press-ing C--DOWN";
 			size_t rlen = strlen(repl), olen = strlen("press-ing the \"9\" key");
 			memcpy(p, repl, rlen);
 			memmove(p + rlen, p + olen, strlen(p + olen) + 1);
@@ -286,7 +286,7 @@ void Canvas_dequeueHelpDialog(Canvas *canvas, int force)
 			title = Ui_str(MOD_STR_GOT_WEAPON);
 			if (!(canvas->app->render->mapFlagBits & 2)) /* maps without weapons skip the hint */
 #ifdef OE_STANDALONE_BRIDGE
-				help = "To wield your new weapon, use TRIANGLE to cycle weapons, or open the menu (START) and select \"Items\" then \"Weapons\".";
+				help = "To wield your new weapon, use R to cycle weapons, or open the menu (START) and select \"Items\" then \"Weapons\".";
 #else
 				help = Ui_str(MOD_STR_HELP_WEAPON);
 #endif

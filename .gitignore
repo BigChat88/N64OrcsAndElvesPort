@@ -1,0 +1,9 @@
+/build/
+/filesystem/
+*.z64
+# Copyrighted game files: never commit them.
+/data/*
+!/data/README.md
+*.bar
+*.mod
+__pycache__/

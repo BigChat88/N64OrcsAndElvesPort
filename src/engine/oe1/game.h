@@ -52,12 +52,21 @@ void OE_captureWorld(const int16_t *rect);
 void OE_captureRenderedWorld(Render *render);
 void OE_invalidateLighting(void);
 int OE_shouldSkipPresent(void);
+#ifdef OE_N64 /* no remastered lighting: compile the per-span hooks away */
+#define BrewLight_begin(...) ((void)0)
+#define BrewLight_floor(...) ((void)0)
+#define BrewLight_span(...) ((void)0)
+#define BrewLight_weapon(...) ((void)0)
+#define BrewLight_tagCaster(...) ((void)0)
+#define BrewLight_poseCaster(...) ((void)0)
+#else
 void BrewLight_begin(Render *r);
 void BrewLight_floor(Render *r, int x, int y, int u, int v, int du, int dv, int count, int ceiling);
 void BrewLight_span(Render *r, int x, int y, int count, int projection, int sprite);
 void BrewLight_weapon(Render *r, int x, int y, int count, int blend);
 void BrewLight_tagCaster(Render *r, Sprite *sprite);
 void BrewLight_poseCaster(Render *r, int x, int y, int z, int tile, int frame, int flags, int mode, int scale);
+#endif
 
 /* Report something the port does not handle yet, once per call site. */
 #define OE_UNIMPLEMENTED(what) \

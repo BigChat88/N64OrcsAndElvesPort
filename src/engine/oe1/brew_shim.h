@@ -133,6 +133,11 @@ enum {
   EFILENOEXISTS = 0x101,
   EFSFULL = 0x106
 };
+#ifdef OE_N64
+/* N64: nothing is cached. Returns a malloc'd inflated resource with 4 zeroed
+ * spare bytes, owned by the caller. */
+uint8_t *Brew_takeResource(int resId, size_t *size);
+#endif
 IFileMgr *IFILEMGR_Get(void);
 IFile *IFILEMGR_OpenFile(IFileMgr *m, const char *name, int mode);
 int IFILEMGR_Remove(IFileMgr *m, const char *name);

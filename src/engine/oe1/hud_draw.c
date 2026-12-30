@@ -108,7 +108,7 @@ void Hud_drawControlsHelp(Hud *hud)
 	Gfx_setColor(hud->app, UI_WHITE);
 	Gfx_drawRect(hud->app, cx - 0x28, cv->viewCenterY - 0xe, 0x50, 0x1a);
 #ifdef OE_STANDALONE_BRIDGE
-	Canvas_drawStringRange(cv, "Press CROSS", cx, cv->viewCenterY, 0x12, 0, -1, 0);
+	Canvas_drawStringRange(cv, "Press A", cx, cv->viewCenterY, 0x12, 0, -1, 0);
 #else
 	Canvas_drawStringRange(cv, Ui_str(MOD_STR_PRESS_OK), cx, cv->viewCenterY, 0x12, 0, -1, 0);
 #endif

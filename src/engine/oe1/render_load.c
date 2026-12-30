@@ -1068,13 +1068,13 @@ int Render_beginLoadMapData(Render *render)
 				/* Modernize mobile key instructions to PS Vita controls */
 				char *p;
 				while ((p = strstr(str, "press-ing the # key or by go-ing to the 'View Map' menu en-try (key 0)")) != NULL) {
-					const char *repl = "press-ing SELECT or by go-ing to the 'View Map' menu en-try (START)";
+					const char *repl = "press-ing B or by go-ing to the 'View Map' menu en-try (START)";
 					size_t rlen = strlen(repl), olen = strlen("press-ing the # key or by go-ing to the 'View Map' menu en-try (key 0)");
 					memcpy(p, repl, rlen);
 					memmove(p + rlen, p + olen, strlen(p + olen) + 1);
 				}
 				while ((p = strstr(str, "press-ing the \"9\" key")) != NULL) {
-					const char *repl = "press-ing SQUARE";
+					const char *repl = "press-ing C--DOWN";
 					size_t rlen = strlen(repl), olen = strlen("press-ing the \"9\" key");
 					memcpy(p, repl, rlen);
 					memmove(p + rlen, p + olen, strlen(p + olen) + 1);

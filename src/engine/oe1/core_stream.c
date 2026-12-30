@@ -149,7 +149,11 @@ int Resource_openRaw(InputStream *is, int resId)
 
 	if (is->resData != NULL || is->data != NULL)
 		InputStream_close(is);
+#ifdef OE_N64
+	block = NULL; /* unused: Resource_open always inflates to an owned buffer */
+#else
 	block = Brew_loadResource(resId & 0xffff, &size);
+#endif
 	is->resData = (void *)block;
 	if (block == NULL) {
 		App_setErrorCode(g_app, 1);
@@ -173,6 +177,23 @@ int Resource_openCompressed(InputStream *is, int resId)
 int Resource_open(InputStream *is, int resId, int inflate)
 {
 	const uint8_t *src;
+#ifdef OE_N64
+	{
+		/* no resource cache on the console: the stream owns the only copy */
+		size_t size = 0;
+		(void)src;
+		(void)inflate;
+		if (is->resData != NULL || is->data != NULL)
+			InputStream_close(is);
+		is->data = Brew_takeResource(resId & 0xffff, &size);
+		if (is->data == NULL) {
+			App_setErrorCode(g_app, 1);
+			return 0;
+		}
+		is->size = (int32_t)size;
+		return 1;
+	}
+#endif
 	if (inflate == 0)
 		return Resource_openRaw(is, resId);
 	if (!Resource_openCompressed(is, resId))

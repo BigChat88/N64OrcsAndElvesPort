@@ -388,23 +388,23 @@ void MenuSystem_loadHelp(Menu *menu)
 #ifdef OE_STANDALONE_BRIDGE
 	static const char vitaHelp[] =
 		"=HOW TO PLAY\n"
-		"Use the Left Stick or D--Pad to move, turn, and navigate menus. "
-		"Press CROSS to talk, attack, and perform other actions.\n\n"
+		"Use the Control Stick or D--Pad to move, turn, and navigate menus. "
+		"Press A to talk, attack, and perform other actions.\n\n"
 		"=CONTROLS\n"
-		"CROSS Attack / Talk\n"
-		"SQUARE Pass / Skip\n"
-		"SELECT Automap\n"
+		"A Attack / Talk\n"
+		"C--DOWN Pass / Skip\n"
+		"B Automap\n"
 		"START Menu / Pause\n"
-		"CIRCLE Back / Cancel\n"
-		"TRIANGLE Next Weapon\n"
-		"L+TRIANGLE Prev Wpn\n\n"
+		"B Back / Cancel\n"
+		"R Next Weapon\n"
+		"L Prev Wpn\n\n"
 		"=MOVEMENT\n"
 		"UP Move Forward\n"
 		"DOWN Move Back\n"
 		"LEFT Turn Left\n"
 		"RIGHT Turn Right\n"
-		"L Strafe Left\n"
-		"R Strafe Right\n";
+		"C--LEFT Strafe Left\n"
+		"C--RIGHT Strafe Right\n";
 	MenuSystem_addTextLines(menu, (char *)vitaHelp);
 #else
 	loadTextPage(menu, RES_HELP, 1, 0);

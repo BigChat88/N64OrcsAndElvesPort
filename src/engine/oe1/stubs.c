@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 #include "standalone_bridge.h"
 
 int Options_count(void) {

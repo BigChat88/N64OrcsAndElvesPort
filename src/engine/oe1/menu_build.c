@@ -282,13 +282,13 @@ enum {
 static char *S(uint32_t off) {
 #ifdef OE_STANDALONE_BRIDGE
   if (off == MOD_S_PRESS_OK)
-    return "Press CROSS to";
+    return "Press A to";
   if (off == MOD_S_HELP_ABOUT)
     return "Help";
   if (off == MOD_S_MAKE_OFFER)
-    return "CROSS = Make Offer   ";
+    return "A = Make Offer   ";
   if (off == MOD_S_CLEAR_CANCEL)
-  return "CIRCLE = Cancel      ";
+  return "B = Cancel       ";
 #endif
   return (char *)ModData_str(&g_mod, off);
 }

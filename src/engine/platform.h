@@ -90,6 +90,9 @@ int Audio_init(void);
 void Audio_shutdown(void);
 void Audio_play(int channel, const int16_t *pcm, int samples, int rate,
                 int loops);
+#ifdef OE_N64
+void Audio_playRes(int channel, int resId); /* rom:/snd/<resId>.wav64, once */
+#endif
 void Audio_stop(int channel);
 int Audio_isPlaying(int channel);
 void Audio_setVolume(int channel, int volume0to100);

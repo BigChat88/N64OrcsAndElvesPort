@@ -11,8 +11,10 @@
 #include "moddata.h"
 
 static IBitmap *screen;
+#ifndef OE_N64
 static Bar bar;
 static int barOpen;
+#endif
 
 /* ---------------------------------------------------------------- colour */
 
@@ -364,6 +366,7 @@ void IGRAPHICS_Update(IGraphics *g) {
   IDISPLAY_Update();
 }
 
+#ifndef OE_N64 /* files, resources and lifecycle: src/port/n64_files.c, n64_res.c */
 /* ---------------------------------------------------------------- files */
 
 struct IFile {
@@ -529,6 +532,8 @@ const uint8_t *Brew_loadResource(int resId, size_t *size) {
   return d;
 }
 
+#endif /* !OE_N64 */
+
 /* ---------------------------------------------------------------- misc */
 
 #include <time.h>
@@ -567,6 +572,7 @@ int Brew_quitRequested(void) { return quitRequested; }
 void ISOUND_Vibrate(int ms) { Plat_vibrate(ms); }
 void ISOUND_StopVibrate(void) { Plat_vibrate(0); }
 
+#ifndef OE_N64
 /* ---------------------------------------------------------------- lifecycle */
 
 int Brew_init(const char *dataDir, int screenW, int screenH) {
@@ -623,3 +629,4 @@ void Brew_shutdown(void) {
     screen = NULL;
   }
 }
+#endif /* !OE_N64 */
