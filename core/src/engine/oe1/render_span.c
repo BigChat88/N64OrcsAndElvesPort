@@ -362,90 +362,7 @@ void *Render_setPalette(Render *render, int pal, int mode) {
  * ==================================================================== */
 
 #ifdef OE_N64
-  int viewOpenY0, viewOpenY1;
-
-  /* 1 for tiles whose eight neighbours have the same flat (the map wraps). */
-  static uint8_t flatSame[0x800];
-
-  void Render_markFlats(Render * render) {
-    for (int layer = 0; layer < 0x800; layer += 0x400)
-      for (int t = 0; t < 0x400; t++) {
-        const uint16_t *flat = render->flatTile[layer + t];
-        int same = 1;
-        for (int n = 0; n < 9 && same; n++) {
-          int tx = (t + n % 3 - 1) & 0x1f, ty = ((t >> 5) + n / 3 - 1) & 0x1f;
-          same = render->flatTile[layer + ty * 32 + tx] == flat;
-        }
-        flatSame[layer + t] = (uint8_t)same;
-      }
-  }
-
-#define FLAT_INDEX() ((((uint32_t)u & 0x7ffffff) >> 22) + (((uint32_t)v >> 17) & 0x3e0))
-#define FLAT_TEXEL(f) ((f)[(((uint32_t)u & 0x3fffff) >> 16) + (((uint32_t)v >> 10) & 0xfc0)])
-#define FLAT_STEP() (u += du, v += dv)
-
-  HOT_CODE static void flatRun(uint16_t *dst, uint16_t *const *tiles, const uint8_t *same,
-                      int u, int v, int du, int dv, int count, int perTile) {
-    uint32_t step = (uint32_t)(du < 0 ? -(uint32_t)du : (uint32_t)du);
-    uint32_t dvAbs = (uint32_t)(dv < 0 ? -(uint32_t)dv : (uint32_t)dv);
-    int block = 64;
-
-    for (; count > 0 && ((uintptr_t)dst & 7); count--) {
-      *dst++ = FLAT_TEXEL(perTile ? tiles[FLAT_INDEX()] : tiles[0]);
-      FLAT_STEP();
-    }
-    if (dvAbs > step)
-      step = dvAbs;
-    /* A block moves at most one tile, so from a tile whose neighbours look alike
-     * the flat cannot change within it. Rows near the horizon step too far. */
-    if (step >= 1u << 22)
-      block = 0;
-    while (block && step * (uint32_t)block > 1u << 22)
-      block >>= 1;
-    if (!perTile)
-      block = 1024;
-
-    while (count >= 4) {
-      int n = block >= 4 && block < count ? block : count;
-      int t = perTile ? FLAT_INDEX() : 0;
-      n &= ~3;
-      count -= n;
-      if (block >= 4 && (!perTile || same[t])) {
-        const uint16_t *flat = tiles[t];
-        for (; n > 0; n -= 4) {
-          uint32_t left, right;
-          left = FLAT_TEXEL(flat);
-          FLAT_STEP();
-          left = left << 16 | FLAT_TEXEL(flat);
-          FLAT_STEP();
-          right = FLAT_TEXEL(flat);
-          FLAT_STEP();
-          right = right << 16 | FLAT_TEXEL(flat);
-          FLAT_STEP();
-          *(uint64_t *)(void *)dst = (uint64_t)left << 32 | right;
-          dst += 4;
-        }
-      } else {
-        for (; n > 0; n -= 4) {
-          uint32_t left, right;
-          left = FLAT_TEXEL(tiles[FLAT_INDEX()]);
-          FLAT_STEP();
-          left = left << 16 | FLAT_TEXEL(tiles[FLAT_INDEX()]);
-          FLAT_STEP();
-          right = FLAT_TEXEL(tiles[FLAT_INDEX()]);
-          FLAT_STEP();
-          right = right << 16 | FLAT_TEXEL(tiles[FLAT_INDEX()]);
-          FLAT_STEP();
-          *(uint64_t *)(void *)dst = (uint64_t)left << 32 | right;
-          dst += 4;
-        }
-      }
-    }
-    for (; count > 0; count--) {
-      *dst++ = FLAT_TEXEL(perTile ? tiles[FLAT_INDEX()] : tiles[0]);
-      FLAT_STEP();
-    }
-  }
+#include "n64_flats.h"
 #endif
 
 /* 0x00014790 One horizontal run of floor/ceiling. `tex` is the 32x32 tile map
@@ -526,142 +443,28 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
   }
 
 #ifdef OE_N64
-  int flatGaps;
+#include "n64_gaps.h"
 
-  /* The rows Render_drawFloorCeiling would draw: [y0, horizon) and
-   * [horizon, y1). */
-  static void flatRows(const Render *render, int *y0, int *horizon, int *y1) {
-    *y0 = render->clipY0;
-    *y1 = viewOpenY1 - viewOpenY0;
-    if (render->clipY1 < viewOpenY1 && *y1 > render->clipY1)
-      *y1 = render->clipY1; /* letterbox */
-    *horizon = render->halfH < *y1 ? render->halfH : *y1;
-    if (*horizon < *y0)
-      *horizon = *y0;
-    if (*y1 < *horizon)
-      *y1 = *horizon;
+/* Render_drawFlatRow for x = 0; later columns add x * du. (The sum can differ
+ * from the original in bit 31 only, which selects no texel.) */
+static void projectRow(const Render *render, int y, FlatRow *r) {
+  int viewW = render->viewW, rows, dz, dist, k;
+  if (y < render->halfH) {
+  rows = (render->halfH - y) * 2;
+  dz = render->ceilZ - render->viewZ;
+  } else {
+  rows = (y - render->halfH) * 2;
+  dz = render->viewZ - render->floorZ;
   }
-
-  void Render_beginGaps(Render * render) {
-    int y0, horizon, y1;
-    flatRows(render, &y0, &horizon, &y1);
-    /* a view larger than the tables, or walls that are not drawn at all */
-    flatGaps = render->viewW > MAX_VIEW_W || render->viewH > MAX_VIEW_H ||
-               render->rNoTexture;
-    for (int x = 0; x < render->viewW && x < MAX_VIEW_W; x++)
-    {
-      hot.flatTop[x] = hot.flatBottom[x] = (int16_t)horizon;
-      hot.upperTop[x] = hot.upperBottom[x] = 0;
-    }
-  }
-
-  /* One run of a floor or ceiling row. A row is met several times when walls
-   * split it, so its projection (two divisions) is kept for the frame. */
-  typedef struct {
-    int u, v, du, dv, ready;
-  } FlatRow;
-  static FlatRow flatRow[MAX_VIEW_H];
-  static const uint32_t *gapHidden; /* see "what the large sprites hide" in render.c */
-
-  HOT_CODE static void drawGap(Render * render, int x, int y, int width, int horizon) {
-    FlatRow *r = &flatRow[y];
-    int ceiling = y < horizon;
-    if (!r->ready) {
-      /* Render_drawFlatRow for x = 0; later columns add x * du. (The sum can
-       * differ from the original in bit 31 only, which selects no texel.) */
-      int viewW = render->viewW, rows, dz, dist, k;
-      if (y < render->halfH) {
-        rows = (render->halfH - y) * 2;
-        dz = render->ceilZ - render->viewZ;
-      } else {
-        rows = (y - render->halfH) * 2;
-        dz = render->viewZ - render->floorZ;
-      }
-      dist = rmul(rmul(viewW, dz), 8) / (rows + 1);
-      k = rshl(dist, 19) / rshl(viewW, 5);
-      r->du = rmul(k >> 8, render->viewMatrix[3] >> 8);
-      r->dv = rmul(k >> 8, render->viewMatrix[4] >> 8);
-      r->u = (rmul(r->du, 1 - viewW) >> 1) + (rmul(render->viewMatrix[4], dist) >> 3) +
-             rshl(render->viewX, 16);
-      r->v = (rmul(r->dv, 1 - viewW) >> 1) + (rmul(-render->viewMatrix[3], dist) >> 3) +
-             rshl(render->viewY, 16);
-      r->ready = 1;
-    }
-    for (int end = x + width; x < end; x += width) {
-      width = end - x;
-      if (gapHidden) { /* leave out the blocks that a sprite is going to fill */
-        int row = y >> 3, next;
-        while (x < end && gapHidden[x >> 3] >> row & 1)
-          x = (x | 7) + 1;
-        if (x >= end)
-          return;
-        width = end - x;
-        next = (x | 7) + 1;
-        while (next < end && !(gapHidden[next >> 3] >> row & 1))
-          next += 8;
-        if (next < end)
-          width = next - x;
-      }
-      Render_drawFlatSpan(render, x, y, &render->flatTile[ceiling ? 0x400 : 0],
-                          r->u + rmul(r->du, x), r->v + rmul(r->dv, x), r->du, r->dv, width,
-                          ceiling ? render->ceilFlat == 0 : render->floorFlat == 0);
-    }
-  }
-
-  /* Turn one open range of rows per column into row runs, the way Doom builds
-   * its visplane spans. part 0: above everything, 1: between the upper range and
-   * the horizon range, 2: below. */
-  HOT_CODE static void fillPart(Render * render, int part, int y0, int horizon, int y1) {
-    static int16_t start[MAX_VIEW_H];
-    int x1 = render->clipX1;
-    int t1 = 0, b1 = 0; /* open rows of the previous column */
-    for (int x = render->clipX0; x <= x1; x++) {
-      int t2 = 0, b2 = 0;
-      if (x < x1) {
-        int upper = hot.upperTop[x] != hot.upperBottom[x];
-        if (part == 0) {
-          t2 = y0;
-          b2 = upper ? hot.upperTop[x] : hot.flatTop[x];
-        } else if (part == 1) {
-          if (upper) {
-            t2 = hot.upperBottom[x] < y0 ? y0 : hot.upperBottom[x];
-            b2 = hot.flatTop[x];
-          }
-        } else {
-          t2 = hot.flatBottom[x];
-          b2 = y1;
-        }
-        if (b2 <= t2)
-          t2 = b2 = 0;
-      }
-      if (t1 == t2 && b1 == b2)
-        continue;
-      /* close the rows that end here, then open the ones that begin */
-      for (int y = t1; y < b1; y++)
-        if (y < t2 || y >= b2)
-          drawGap(render, start[y], y, x - start[y], horizon);
-        else
-          y = b2 - 1;
-      for (int y = t2; y < b2; y++)
-        if (y < t1 || y >= b1)
-          start[y] = (int16_t)x;
-        else
-          y = b1 - 1;
-      t1 = t2;
-      b1 = b2;
-    }
-  }
-
-  /* Fill what the walls left open. */
-  HOT_CODE void Render_fillGaps(Render * render, const uint32_t *hidden) {
-    int y0, horizon, y1;
-    gapHidden = hidden;
-    flatRows(render, &y0, &horizon, &y1);
-    for (int y = y0; y < y1; y++)
-      flatRow[y].ready = 0;
-    for (int part = 0; part < 3; part++)
-      fillPart(render, part, y0, horizon, y1);
-  }
+  dist = rmul(rmul(viewW, dz), 8) / (rows + 1);
+  k = rshl(dist, 19) / rshl(viewW, 5);
+  r->du = rmul(k >> 8, render->viewMatrix[3] >> 8);
+  r->dv = rmul(k >> 8, render->viewMatrix[4] >> 8);
+  r->u = (rmul(r->du, 1 - viewW) >> 1) + (rmul(render->viewMatrix[4], dist) >> 3) +
+   rshl(render->viewX, 16);
+  r->v = (rmul(r->dv, 1 - viewW) >> 1) + (rmul(-render->viewMatrix[3], dist) >> 3) +
+   rshl(render->viewY, 16);
+}
 #endif
 
   /* ======================================================================

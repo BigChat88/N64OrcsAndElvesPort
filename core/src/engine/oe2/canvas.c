@@ -1065,7 +1065,17 @@ void Canvas_renderView(Canvas *canvas, int x, int y, int angle) {
   canvas->benchTimes[0] = App_getUpTimeMS();
   Render_render(app->render, x, y, canvas->viewZ, angle);
   canvas->benchTimes[1] = App_getUpTimeMS();
+#ifdef OE_N64
+  /* nothing of the view is in the cache yet: keep it so */
+  if (!OE_shouldSkipPresent())
+    app->render->framebuffer = N64_uncachedView(app->render->framebuffer);
+  Perf_begin(PERF_WEAPON);
   Combat_drawWeapon(app->combat);
+  Perf_end(PERF_WEAPON);
+  app->render->framebuffer = N64_endView(app->render->framebuffer);
+#else
+  Combat_drawWeapon(app->combat);
+#endif
   Canvas_updateFade(canvas);
 
   if (canvas->state == ST_LOCKPICK) {

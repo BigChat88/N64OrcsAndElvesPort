@@ -377,7 +377,14 @@ void Canvas_updateMovement(Canvas *cv, int unused1, int unused2) {
   (void)unused2;
 
   if (Game_isCinematicActive(app->game)) {
+#ifdef OE_N64 /* the bars below: what they cover is not drawn */
+    N64_letterbox = cv->state != ST_DIALOG ||
+                    (cv->dialogStyle != 1 && cv->dialogStyle != 8) ? 0x24 : 0;
+#endif
     Camera_apply(app->game->activeCamera);
+#ifdef OE_N64
+    N64_letterbox = 0;
+#endif
     ParticleSystem_update(cv->particles, 1);
     OE_captureRenderedWorld(app->render);
     if (cv->state != ST_DIALOG ||

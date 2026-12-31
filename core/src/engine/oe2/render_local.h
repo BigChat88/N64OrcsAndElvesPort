@@ -84,4 +84,25 @@ static inline uint16_t *Render_fbRow(Render *r, int y)
  * QueryInterface'd the device bitmap for its IDIB once at startup). */
 void Render_syncScreenDib(Render *r);
 
+#ifdef OE_N64
+#include "n64_view.h"
+static inline int Render_pitch(const Render *r) { return r->fbDib->nPitch >> 1; }
+#define VIEW_TEXELS(r) (r)->curTexels
+#define VIEW_SPAN(d, r, x, y, u, du, n) SPAN_DRAW(d, x, y, (int32_t)(u), du, n)
+#define VIEW_SPAN_FN(d) (((SpanDrawer *)(d))->draw)
+#define VIEW_TILES(r) ((uint16_t **)(void *)(r)->floorTiles) /* ceilTiles follows it in Render */
+#define VIEW_X0 clipX1
+#define VIEW_X1 clipX2
+#define VIEW_Y0 clipY1
+#define VIEW_Y1 clipY2
+#define VIEW_W width
+#define VIEW_H height
+#define VIEW_HORIZON centerY
+#define VIEW_ONE_CEILING ceilUniform
+#define VIEW_ONE_FLOOR floorUniform
+#define VIEW_NO_TEXTURE dbgForceDrawer
+#else
+#define HOT_CODE
+#endif
+
 #endif

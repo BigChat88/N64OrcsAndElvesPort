@@ -1187,6 +1187,9 @@ int Render_beginLoadMapData(Render *r)
 	if (!Render_loadTexels(r))
 		return 0;
 	r->timeLoadB = App_getUpTimeMS() - r->timeLoadB;
+#ifdef OE_N64
+	Render_markFlats(r);
+#endif
 	return 1;
 }
 

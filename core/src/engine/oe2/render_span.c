@@ -213,7 +213,11 @@ static void *span_slot(Render *r, int mode) {
  * apply Render.effectFlags colour effects and the blend mode `shade`
  * (pre-scaling the palette), and return the span drawer to use. */
 void *Render_setPalette(Render *render, int pal, int shade) {
+#ifdef OE_N64
+  uint16_t *tmp = hot.workPalette;
+#else
   uint16_t *tmp = render->tmpPalette;
+#endif
   void *drawer;
   int i;
 
@@ -326,6 +330,11 @@ void *Render_setPalette(Render *render, int pal, int shade) {
         tmp[i] = (uint16_t)((src[i] & ~0x38e4u) >> 2);
       break;
     }
+#ifdef OE_N64
+    if (shade >= 4) /* the span drawers ignore this bit; see flushAdd */
+      for (i = 0; i < 256; i++)
+        tmp[i] |= 1;
+#endif
     render->curPalette = tmp;
   }
 
@@ -342,16 +351,25 @@ void *Render_setPalette(Render *render, int pal, int shade) {
  * Floor and ceiling
  * ==================================================================== */
 
+#ifdef OE_N64
+#include "n64_flats.h"
+#endif
+
 /* 0x0001f00c One horizontal row of floor/ceiling. tex is the 32x32 tile
  * map of 64x64 RGB565 flats (uint16_t *[1024]); u/v are world 16.16.
  * perTile=0 means the whole plane uses one flat (tex[0]). */
-void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
+HOT_CODE void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
                          int du, int dv, int count, int perTile) {
   BrewLight_floor(render, x, y, u, v, du, dv, count, y < render->height / 2);
   uint16_t *const *tiles = (uint16_t *const *)tex;
   uint16_t *dst = render->framebuffer + rmul(render->fbDib->nPitch >> 1, y) + x;
   uint32_t uu = (uint32_t)u, vv = (uint32_t)v;
 
+#ifdef OE_N64
+  flatRun(dst, tiles, tiles == render->floorTiles ? flatSame : flatSame + 0x400,
+          u, v, du, dv, count, perTile);
+  return;
+#endif
   if (perTile == 0) {
     const uint16_t *flat = tiles[0];
     while (--count >= 0) {
@@ -422,6 +440,33 @@ void Render_drawFloorCeiling(Render *render) {
                        render->floorUniform == 0);
 }
 
+#ifdef OE_N64
+#include "n64_gaps.h"
+
+/* Render_drawFlatRow for x = 0; later columns add x * du. (The sum can differ
+ * from the original in bit 31 only, which selects no texel.) */
+static void projectRow(const Render *render, int y, FlatRow *r) {
+  int viewW = render->width, focalW = viewW > 176 ? 176 : viewW;
+  int sinA = render->viewPlane[3], cosA = render->viewPlane[4];
+  int dz, rows, dist, k;
+  if (render->height <= y * 2) {
+    dz = render->viewZ - render->effFloor;
+    rows = y * 2 - render->height;
+  } else {
+    dz = render->effCeil - render->viewZ;
+    rows = render->height - y * 2;
+  }
+  dist = rmul(focalW, rshl(dz, 3)) / (rows + 1);
+  k = rshl(dist, 19) / rshl(focalW, 5);
+  r->du = rmul(sinA >> 8, k >> 8);
+  r->dv = rmul(k >> 8, cosA >> 8);
+  r->u = rshl(render->viewX, 16) + (rmul(cosA, dist) >> 3) +
+         (rmul(r->du, 1 - viewW) >> 1);
+  r->v = rshl(render->viewY, 16) + (rmul(-sinA, dist) >> 3) +
+         (rmul(r->dv, 1 - viewW) >> 1);
+}
+#endif
+
 /* ======================================================================
  * Bitshapes (sprites as column run lists)
  *
@@ -435,6 +480,10 @@ void Render_drawFloorCeiling(Render *render) {
  * 8.8 (0x100 = 1:1 on a 176-pixel-wide view); blend = Render.effectFlags. */
 void Render_draw2DSprite(Render *render, int sprite, int frame, int x, int y,
                          int a, int blend, int scale, int flip) {
+#ifdef OE_N64
+  if (OE_shouldSkipPresent())
+    return;
+#endif
   BrewView_sprite(render, sprite, frame, x, y, a, blend, scale, flip);
   int width = render->width;
   int refW = width > 176 ? 176 : width;
@@ -482,6 +531,9 @@ void Render_draw2DSprite(Render *render, int sprite, int frame, int x, int y,
     xs = t;
   }
 
+#ifdef OE_N64
+  Render_beginRuns(render, drawer);
+#endif
   while (xs != xe) {
     int col = colAcc / scale;
     int run;
@@ -508,13 +560,20 @@ void Render_draw2DSprite(Render *render, int sprite, int frame, int x, int y,
         len = render->clipY2 - sy;
 
       BrewLight_weapon(render, xs, sy, len, a);
+#ifdef OE_N64
+      Render_drawRun(render, xs, sy, u, rshl(vStep, 4), len);
+#else
       SPAN_DRAW(drawer, xs, sy, u, rshl(vStep, 4), len);
+#endif
     }
     if (flip)
       xs--;
     else
       xs++;
   }
+#ifdef OE_N64
+  Render_endRuns(render);
+#endif
 }
 
 /* 0x00041f0c Total texel count of a bitshape (sum of its run lengths), even. */
@@ -725,6 +784,10 @@ static inline void fb_write(uint8_t *p, uint32_t c) {
 
 /* 0x00018ca4 Darken the 3D view: clamp every channel to `level` (0..255). */
 void Render_fadeFramebuffer(Render *render, int level) {
+#ifdef OE_N64
+  if (OE_shouldSkipPresent())
+    return;
+#endif
   BrewView_effect(render, 3, level);
   IDIB *dib = render->fbDib;
   int base = rmul(dib->nPitch, render->fbOffsetY) + render->fbOffsetX * 2;
@@ -750,6 +813,10 @@ void Render_fadeFramebuffer(Render *render, int level) {
 
 /* 0x00030f08 Purple tint over the 3D view (red +10, blue +14, saturating). */
 void Render_tintScreen(Render *render) {
+#ifdef OE_N64
+  if (OE_shouldSkipPresent())
+    return;
+#endif
   BrewView_effect(render, 4, 0);
   IDIB *dib = render->fbDib;
   int base = rmul(dib->nPitch, render->fbOffsetY) + render->fbOffsetX * 2;

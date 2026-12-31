@@ -17,9 +17,14 @@
 
 #include "render_local.h"
 
+#ifndef OE_N64
+#define Perf_begin(p) ((void)0)
+#define Perf_end(p) ((void)0)
+#endif
+
 /* 0x00042ed0 World (x, y) -> view space using the 2x3 matrix Render.viewPlane.
  */
-void Render_transformPoint(Render *r, int *pt) {
+HOT_CODE void Render_transformPoint(Render *r, int *pt) {
   int x = pt[0], y = pt[1];
   pt[1] = rmul(r->viewPlane[4], y) + rmul(r->viewPlane[3], x) + r->viewPlane[5];
   pt[0] = rmul(r->viewPlane[1], y) + rmul(r->viewPlane[0], x) + r->viewPlane[2];
@@ -27,7 +32,7 @@ void Render_transformPoint(Render *r, int *pt) {
 
 /* 0x00030588 Project a view-space point for sprite walls (scale Render.projH).
  */
-void Render_projectX(Render *render, int *pt) {
+HOT_CODE void Render_projectX(Render *render, int *pt) {
   int lateral = pt[1];
   int scale = rdiv64(rmul64((int64_t)render->projH, 0x10000), pt[0]);
   pt[1] = scale;
@@ -37,7 +42,7 @@ void Render_projectX(Render *render, int *pt) {
 
 /* 0x00030608 Project a view-space point for textured walls (scale
  * Render.projW). */
-void Render_projectY(Render *render, int *pt) {
+HOT_CODE void Render_projectY(Render *render, int *pt) {
   int lateral = pt[1];
   int scale = rdiv64(rmul64((int64_t)render->projW, 0x10000), pt[0]);
   pt[1] = scale;
@@ -58,7 +63,7 @@ void Render_lerpClipVertex(Render *r, int *out, Line *seg, int d0, int d1) {
 
 /* 0x00009bb4 Clip a view-space segment to the 90-degree view frustum
  * (x + y >= 0, x - y >= 0) and the near plane x >= 4.0. 0 = fully clipped. */
-int Render_clipSegmentNear(Render *render, Line *seg) {
+HOT_CODE int Render_clipSegmentNear(Render *render, Line *seg) {
   int *v1 = &seg->x1, *v2 = &seg->x2;
   int a, b;
   int w = render->width > 176 ? render->width : 176;
@@ -181,7 +186,7 @@ int Render_isSegmentVisible(Render *render, int *bbox) {
 
 /* 0x00034504 Clip and project a view-space segment and send it to the right
  * rasterizer. Returns 1 when nothing was drawn. */
-int Render_drawLineSeg(Render *render, Line *seg) {
+HOT_CODE int Render_drawLineSeg(Render *render, Line *seg) {
   BrewView_line(render, seg);
   if (!Render_clipSegmentNear(render, seg) || (seg->flags & LINE_HIDDEN))
     return 1;
@@ -203,7 +208,7 @@ int Render_drawLineSeg(Render *render, Line *seg) {
 
 /* 0x00032048 Draw a world-space line (in place: it is transformed). Back
  * faces are skipped unless two-sided (then the ends are swapped). */
-int Render_drawLine(Render *render, Line *line) {
+HOT_CODE int Render_drawLine(Render *render, Line *line) {
   Canvas *canvas = g_app->canvas;
   int x1 = line->x1, y1 = line->y1;
 
@@ -242,11 +247,15 @@ int Render_drawLine(Render *render, Line *line) {
   return Render_drawLineSeg(render, line);
 }
 
+#ifdef OE_N64
+#include "n64_columns.h"
+#endif
+
 /* 0x0000e7dc Textured wall: one vertical span per column, 117x117 texels per
  * 64x64 world units. Walls flagged 0xc0010000 run from floorHeight to
  * ceilHeight in 64-unit pieces; above a raised ceiling a second texture
  * (texture2) is used for the top piece. Returns 1 if nothing was drawn. */
-int Render_rasterizeWall(Render *render, Line *seg) {
+HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
   int result = 1;
   int dx = seg->x2 - seg->x1;
   int dYdX, dZdX, x, xEnd, frac, z, y;
@@ -294,9 +303,34 @@ int Render_rasterizeWall(Render *render, Line *seg) {
     drawer = Render_setPalette(render, tm->palette, render->shade);
   }
 
+#ifdef OE_N64
+  /* (two textures: two palettes, and a group of columns has one) */
+  const int plain = !dual && VIEW_SPAN_FN(drawer) == Span_drawNormal;
+  const uint8_t *texels = render->curTexels;
+  WallGroup group;
+  group.slices[0] = group.slices[1] = group.slices[2] = group.slices[3] = 0;
+  int lastY = 0, lastDepth = 0, lastStep = 0;
+#endif
   for (; x < xEnd; x++, y += dYdX, z += dZdX) {
+#ifdef OE_N64
+    int depth, vStep;
+    if (y != lastY) { /* divide once for the columns of a wall seen head-on */
+      lastY = y;
+      lastDepth = (0x40000000 / y) << 2;
+      lastStep = rdiv64(0x1d4000000LL, y);
+    }
+    depth = lastDepth;
+    vStep = lastStep;
+    if (render->columnDepth[x] < depth) {
+      if ((x & 3) == 3)
+        drawWallGroup(render, &group, x & ~3);
+      continue;
+    }
+    int covTop = 0, covBottom = -1; /* rows this wall drew in the column */
+#else
     int depth = (0x40000000 / y) << 2;
     int vStep = rdiv64(0x1d4000000LL, y); /* 0x75 texels per 64 units, 16.16 */
+#endif
     int top = 0x40, bottom = render->effFloor;
     int column, texA, texB, screenY, piece, du;
 
@@ -358,7 +392,24 @@ int Render_rasterizeWall(Render *render, Line *seg) {
         result = 0;
 
         BrewLight_span(render, x, screenY, len, y, 0);
+#ifdef OE_N64
+        if (plain && group.slices[x & 3] < MAX_SLICES) {
+          WallSlice *w = &group.slice[x & 3][group.slices[x & 3]++];
+          w->y = screenY;
+          w->len = len;
+          w->tex = texels + (u >> 12);
+          w->f = u & 0xfff;
+          w->du = du;
+        } else
+          SPAN_DRAW(drawer, x, screenY, u, du, len);
+        if (covBottom < 0)
+          covTop = screenY;
+        else if (covBottom != screenY && render->curLineIdx >= 0)
+          flatGaps = 1;
+        covBottom = screenY + len;
+#else
         SPAN_DRAW(drawer, x, screenY, u, du, len);
+#endif
       }
       screenY += len;
       piece++;
@@ -376,14 +427,43 @@ int Render_rasterizeWall(Render *render, Line *seg) {
         break;
       }
     }
+#ifdef OE_N64
+    if (covBottom >= 0 && render->curLineIdx >= 0 && x < MAX_VIEW_W)
+      coverColumn(x, covTop, covBottom);
+    if ((x & 3) == 3)
+      drawWallGroup(render, &group, x & ~3);
+#endif
   }
+#ifdef OE_N64
+  if (xEnd > 0)
+    drawWallGroup(render, &group, (xEnd - 1) & ~3);
+#endif
   return result;
 }
+
+#ifdef OE_N64
+/* n shape units at scale y in pixels, remembered in the given tables. */
+static inline int spritePixels(const Render *render, int n, int y, int oneScale,
+                               int16_t *pixels, uint8_t *known) {
+  int p;
+  if (oneScale && (unsigned)n <= 0x58 && known[n])
+    return pixels[n];
+  p = (rmul(n, y) / render->projScale) >> 1;
+  if (oneScale && (unsigned)n <= 0x58 && p == (int16_t)p) {
+    pixels[n] = (int16_t)p;
+    known[n] = 1;
+  }
+  return p;
+}
+#define PIXELS(n) spritePixels(render, (n), y, oneScale, pixels, known)
+#else
+#define PIXELS(n) ((rmul((n), y) / render->projScale) >> 1)
+#endif
 
 /* 0x0000ed30 Sprite drawn as a wall segment (billboards and wall-aligned
  * decorations): bitshape column runs scaled by 1/depth. Returns 1 if
  * nothing was drawn. */
-int Render_rasterizeWall2(Render *render, Line *seg) {
+HOT_CODE int Render_rasterizeWall2(Render *render, Line *seg) {
   int result = 1;
   int dx = seg->x2 - seg->x1;
   int dYdX, dZdX, x, xEnd, frac, z, y;
@@ -420,9 +500,29 @@ int Render_rasterizeWall2(Render *render, Line *seg) {
                   ((uint32_t)(render->shapeSpans[ofs + 1] & ~0xc000u) << 16));
   maxCol = shape[ofs + 3] - shape[ofs + 2];
 
+#ifdef OE_N64
+  /* A billboard has one scale: divide once per height, not per run. */
+  int16_t pixels[0x59];
+  uint8_t known[0x59];
+  const int oneScale = dYdX == 0;
+  Runs draw;
+  int lastY = 0, lastDepth = 0, lastScale = 0;
+  if (oneScale)
+    memset(known, 0, sizeof(known));
+  beginRuns(&draw, render, drawer);
+#endif
   for (; x < xEnd; x++, y += dYdX, z += dZdX) {
+#ifdef OE_N64
+    if (y != lastY) {
+      lastY = y;
+      lastDepth = (0x40000000 / y) << 2;
+      lastScale = rdiv64(rmul64((int64_t)render->projScale, 0x10000), y);
+    }
+    int depth = lastDepth, scale = lastScale;
+#else
     int depth = (0x40000000 / y) << 2;
     int scale = rdiv64(rmul64((int64_t)render->projScale, 0x10000), y);
+#endif
     int column = rsmulhi(scale, z);
     int du, run, eyeOfs, floorY, ceilY;
 
@@ -431,6 +531,22 @@ int Render_rasterizeWall2(Render *render, Line *seg) {
     if (render->columnDepth[x] < depth && !(render->effectFlags & 2))
       continue;
 
+#ifdef OE_N64
+    addColumn(&draw, render, x);
+    /* An enlarged billboard repeats its columns: draw the equal ones of this
+     * 64-bit group together. */
+    int same = 1;
+    if (oneScale && (draw.adds || draw.plain))
+      while (((x + same + draw.shift) & 3) != 0 && x + same < xEnd) {
+        int next = rsmulhi(scale, z + dZdX);
+        if (next > maxCol)
+          next = maxCol;
+        if (next != column || (render->columnDepth[x + same] < depth && !(render->effectFlags & 2)))
+          break;
+        z += dZdX;
+        same++;
+      }
+#endif
     du = scale >> 3;
     run = shape[ofs + 4 + column] + ofs + 2;
     eyeOfs = rmul(y, render->viewZ - (render->projZ - 0x20)) >> 17;
@@ -451,12 +567,12 @@ int Render_rasterizeWall2(Render *render, Line *seg) {
       flags = seg->flags;
       /* shapes are 0x58 (88) units tall, stored bottom-up */
       top = render->centerY -
-            ((rmul((flags & LINE_MIRROR) ? start + runLen : 0x58 - start, y) /
-              render->projScale) >>
-             1) +
-            eyeOfs;
-      len = (rmul(runLen, y) / render->projScale) >> 1;
+            PIXELS((flags & LINE_MIRROR) ? start + runLen : 0x58 - start) + eyeOfs;
+      len = PIXELS(runLen);
       u = rshl(texOfs, 12);
+      /* an upside-down sprite steps backwards; the original moved it forwards
+       * where its top was cut off and showed the wrong texels */
+      int step = (flags & LINE_MIRROR) ? -du : du;
       if (flags & LINE_MIRROR)
         u = rmul(len - 1, du) + u;
 
@@ -466,7 +582,7 @@ int Render_rasterizeWall2(Render *render, Line *seg) {
           if (top + len <= ceilY)
             continue;
           d = top - ceilY;
-          u -= rmul(du, d);
+          u -= rmul(step, d);
           len += d;
           top = ceilY;
         }
@@ -478,7 +594,7 @@ int Render_rasterizeWall2(Render *render, Line *seg) {
       }
       if (render->clipY1 > top) {
         int d = top - render->clipY1;
-        u -= rmul(du, d);
+        u -= rmul(step, d);
         top = render->clipY1;
         len += d;
       }
@@ -489,9 +605,19 @@ int Render_rasterizeWall2(Render *render, Line *seg) {
       result = 0;
 
       BrewLight_span(render, x, top, len, y, 1);
-      SPAN_DRAW(drawer, x, top, u, (flags & LINE_MIRROR) ? -du : du, len);
+#ifdef OE_N64
+      drawRun(&draw, render, x, same, top, u, step, len);
+#else
+      SPAN_DRAW(drawer, x, top, u, step, len);
+#endif
     }
+#ifdef OE_N64
+    x += same - 1;
+#endif
   }
+#ifdef OE_N64
+  endRuns(&draw, render);
+#endif
   return result;
 }
 
@@ -814,12 +940,52 @@ void Render_renderScene(Render *render) {
   render->leafSentinel.visNext = &render->leafSentinel;
   render->leafSentinel.visPrev = &render->leafSentinel;
 
+  Perf_begin(PERF_WALK);
   Render_walkBSP(render, 0);
+  Perf_end(PERF_WALK);
 
+#ifdef OE_N64
+  if (render->dbgSkipWalls == 0 && render->dbgSkipFlats == 0) {
+    /* Walls first, then the floor and ceiling only where they show. If the walls
+     * leave a gap that a single range per column cannot describe, redraw in the
+     * original order. */
+    static int32_t closed[MAX_VIEW_W];
+    int columns = render->width < MAX_VIEW_W ? render->width : MAX_VIEW_W;
+    memcpy(closed, render->columnDepth, (size_t)columns * sizeof(closed[0]));
+    Render_beginGaps(render);
+    if (!flatGaps) {
+      Perf_begin(PERF_WALLS);
+      for (leaf = render->leafSentinel.visNext; leaf != &render->leafSentinel;
+           leaf = leaf->visNext)
+        Render_drawLeafLines(render, leaf);
+      Perf_end(PERF_WALLS);
+    }
+    Perf_begin(PERF_FLATS);
+    if (!flatGaps)
+      Render_fillGaps(render, NULL);
+    else {
+      render->clipY1 = viewOpenY0;
+      render->clipY2 = viewOpenY1;
+      Render_drawFloorCeiling(render);
+    }
+    Perf_end(PERF_FLATS);
+    if (flatGaps) {
+      if (render->width <= MAX_VIEW_W)
+        memcpy(render->columnDepth, closed, (size_t)columns * sizeof(closed[0]));
+      render->cntWalls = 0;
+      Perf_begin(PERF_WALLS);
+      for (leaf = render->leafSentinel.visNext; leaf != &render->leafSentinel;
+           leaf = leaf->visNext)
+        Render_drawLeafLines(render, leaf);
+      Perf_end(PERF_WALLS);
+    }
+  } else
+#endif
   if (render->dbgSkipWalls == 0)
     for (leaf = render->leafSentinel.visNext; leaf != &render->leafSentinel;
          leaf = leaf->visNext)
       Render_drawLeafLines(render, leaf);
+  Perf_begin(PERF_SPRITES);
   if (render->dbgSkipSprites2 == 0) {
     for (s = render->visibleSprites; s != NULL; s = s->sortNext) {
       render->cnt1884c[0]++;
@@ -828,6 +994,8 @@ void Render_renderScene(Render *render) {
       BrewLight_tagCaster(render, NULL);
     }
   }
+
+  Perf_end(PERF_SPRITES);
 
   if (g_app->statPeakSprites < render->cnt1884c[0])
     g_app->statPeakSprites = render->cnt1884c[0];
@@ -977,9 +1145,30 @@ void Render_render(Render *render, int viewX, int viewY, int viewZ, int angle) {
     return;
   BrewView_begin(render);
   BrewLight_begin(render);
+#ifdef OE_N64
+  /* Through the uncached alias: the view is mostly written, column by column, and
+   * would miss the 8 KB data cache for every pixel. */
+  render->framebuffer = N64_beginView(render->framebuffer, render->fbDib->nPitch * render->height);
+  viewOpenY0 = 0;
+  viewOpenY1 = render->height;
+  if (N64_letterbox > 0) { /* do not draw what the bars of a cutscene cover */
+    const int16_t *rect = app->canvas->viewRect;
+    render->clipY1 = rect[1] + N64_letterbox - render->fbOffsetY;
+    render->clipY2 = rect[1] + rect[3] - N64_letterbox - render->fbOffsetY;
+    if (render->clipY1 < 0)
+      render->clipY1 = 0;
+    if (render->clipY2 > render->height)
+      render->clipY2 = render->height;
+  }
+#endif
   Render_clearColumnDepth(render);
   render->timeA4 = App_getUpTimeMS();
+#ifdef OE_N64
+  /* Render_renderScene fills the floor and ceiling after the walls */
+  if (render->dbgSkipFlats == 0 && (render->dbgSkipWalls || render->dbgSkipSprites))
+#else
   if (render->dbgSkipFlats == 0)
+#endif
     Render_drawFloorCeiling(render);
   render->time9c = App_getUpTimeMS();
   if (render->dbgClearLineFlag != 0) {
@@ -998,5 +1187,8 @@ void Render_render(Render *render, int viewX, int viewY, int viewZ, int angle) {
                                       ((uint32_t)(render->viewX >> 6) << 16) |
                                       ((uint32_t)(render->viewY >> 6) << 24));
   }
+#ifdef OE_N64
+  render->framebuffer = N64_endView(render->framebuffer);
+#endif
   OE_captureRenderedWorld(render);
 }

@@ -189,6 +189,10 @@ int ScriptThread_run(ScriptThread *thread)
 {
 	ScriptFrame *top = &thread->frames[thread->numFrames - 1];
 
+	/* a dialog may outlive the script that opened it; the original went on with
+	 * what lies before the first frame */
+	if (thread->numFrames <= 0)
+		return thread->state;
 	top->cmdIndex++;
 	thread->state = ScriptThread_runEvent(thread, top);
 	if (thread->state == SCRIPT_YIELD) {
