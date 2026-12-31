@@ -11,6 +11,7 @@
 #include <libdragon.h>
 #include <math.h>
 
+#include "platform.h"
 #include "n64_port.h"
 
 /* The animation below was authored in 640x480 design-space coordinates.
@@ -64,11 +65,12 @@ void N64_playIntro(void)
     res.overscan_margin = VI_CRT_MARGIN; /* as in Plat_init */
     display_init(res, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_RESAMPLE);
 
+    N64_calibrateClock();
     rdpq_init();
 
     float angle1 = 3.2f, angle2 = 1.9f, angle3 = 0.9f;
     float scale1 = 0.0f, scale2 = 0.4f, scale3 = 0.8f, scroll4 = 400;
-    uint32_t ms0 = get_ticks_ms(), ms_prev = ms0;
+    uint32_t ms0 = Plat_uptimeMs(), ms_prev = ms0;
     int anim_part = 0;
     /* translation offset of the animation (simplify centering) */
     const int X0 = 10, Y0 = 30;
@@ -80,7 +82,7 @@ void N64_playIntro(void)
          * 1: rotate dragon body and tail, scale up
          * 2: scroll dragon logo
          * 3: fade out */
-        uint32_t now = get_ticks_ms();
+        uint32_t now = Plat_uptimeMs();
         uint32_t tt = now - ms0;
         float steps = (float)(now - ms_prev) * (60.0f / 1000.0f);
         ms_prev = now;

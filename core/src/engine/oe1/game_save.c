@@ -288,6 +288,13 @@ void Game_loadConfig(Game *game)
 			}
 			if (file.error != 0)
 				setFileError(game, file.error);
+#ifdef OE_N64
+			else {
+				int lock = rdUByte(&file); /* not in files of 0.4.0 and before */
+				if (file.error == 0)
+					N64_frameLock = lock != 0;
+			}
+#endif
 		} else {
 			/* Old or foreign config: drop it and the save that goes with it. */
 			App_removeFile(game->app, "Config");
@@ -322,6 +329,9 @@ void Game_saveConfig(Game *game)
 			OutStream_writeInt(&os, menu->indexes[i * 2]);
 			OutStream_writeInt(&os, menu->indexes[i * 2 + 1]);
 		}
+#ifdef OE_N64
+		OutStream_writeByte(&os, (uint8_t)N64_frameLock);
+#endif
 		if (os.error != 0) {
 			setFileError(game, os.error);
 			App_removeFile(game->app, "Config");

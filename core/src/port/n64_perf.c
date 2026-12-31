@@ -8,6 +8,9 @@ static uint32_t begin[PERF_SLOTS], total[PERF_SLOTS], frames, first, last, worst
 void Perf_begin(int slot) { begin[slot] = (uint32_t)get_ticks_us(); }
 void Perf_end(int slot) { total[slot] += (uint32_t)get_ticks_us() - begin[slot]; }
 
+static uint32_t pace[6];
+void Perf_pace(unsigned long fields) { pace[fields < 5 ? fields : 5]++; }
+
 unsigned long Perf_total(int slot) { return total[slot]; }
 
 void Perf_frame(void)
@@ -32,6 +35,11 @@ void Perf_report(void)
 	for (int i = 0; i < PERF_SLOTS; i++) {
 		debugf(" %s=%lu", names[i], total[i] / n);
 		total[i] = 0;
+	}
+	debugf(" fields");
+	for (int i = 0; i < 6; i++) {
+		debugf(" %d:%lu", i, pace[i]);
+		pace[i] = 0;
 	}
 	debugf("\n");
 	frames = first = worst = 0;

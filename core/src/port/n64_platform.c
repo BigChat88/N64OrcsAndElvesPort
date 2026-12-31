@@ -17,6 +17,39 @@ static uint32_t blitId;
 static volatile uint32_t vblanks;
 static void onVblank(void) { vblanks++; }
 
+/* The game's clock counts processor cycles, and an overclocked processor counts
+ * them faster: the whole game would speed up. The picture does not, so time the
+ * processor against it, once a display is up. */
+static uint32_t ticksPerMs;
+
+static uint32_t nextField(void)
+{
+	uint32_t line = *VI_V_CURRENT & ~1u, now;
+	while ((now = *VI_V_CURRENT & ~1u) >= line)
+		line = now;
+	return TICKS_READ();
+}
+
+void N64_calibrateClock(void)
+{
+	enum { FIELDS = 6 };
+	const float nominal = (float)TICKS_PER_SECOND / 1000;
+	float speed;
+	uint32_t t;
+	if (ticksPerMs)
+		return;
+	nextField(); /* the mode was only just set */
+	t = nextField();
+	for (int i = 1; i < FIELDS; i++)
+		nextField();
+	t = nextField() - t;
+	speed = (float)t * vi_get_refresh_rate() / FIELDS / (float)TICKS_PER_SECOND;
+	debugf("clock: %d%% of the normal speed\n", (int)(speed * 100 + 0.5f));
+	if (speed > 0.97f && speed < 1.03f)
+		speed = 1; /* a normal console: its nominal clock is more exact */
+	ticksPerMs = (uint32_t)(nominal * speed);
+}
+
 int Plat_init(int w, int h, const char *title)
 {
 	(void)w;
@@ -26,7 +59,9 @@ int Plat_init(int w, int h, const char *title)
 		resolution_t res = RESOLUTION_320x240;
 		res.overscan_margin = VI_CRT_MARGIN; /* the HUD draws right up to the edges */
 		display_init(res, DEPTH_16_BPP, 3, GAMMA_NONE, FILTERS_RESAMPLE);
+		N64_calibrateClock();
 		register_VI_handler(onVblank);
+		N64_lockedFps = (int)(vi_get_refresh_rate() / 2 + 0.5f);
 		rspq_init();
 		blitId = rspq_overlay_register(&rsp_blit565);
 	}
@@ -59,6 +94,7 @@ uint16_t *N64_endView(uint16_t *fb) { return CachedAddr(fb); }
 surface_t *N64_lastShown; /* for the self-test */
 static surface_t *blitting; /* shown once the RSP is through with it */
 static rspq_syncpoint_t blitDone;
+static uint32_t shownAt; /* field of the last display_show */
 
 static void startBlit(surface_t *out, const uint16_t *fb)
 {
@@ -80,6 +116,18 @@ void N64_finishPresent(void)
 		return;
 	Perf_begin(PERF_PRESENT);
 	rspq_syncpoint_wait(blitDone);
+	Perf_end(PERF_PRESENT);
+	Perf_begin(PERF_WAIT);
+	/* Frame lock: every picture stays for two fields or more. In fields, and not in
+	 * milliseconds, so that a fast console shows them at an even pace. */
+	while (N64_frameLock && vblanks - shownAt < 2)
+		N64_audioPump();
+#ifdef OE_SCRIPT
+	Perf_pace(vblanks - shownAt);
+#endif
+	shownAt = vblanks;
+	Perf_end(PERF_WAIT);
+	Perf_begin(PERF_PRESENT);
 	display_show(blitting);
 	N64_lastShown = blitting;
 	blitting = NULL;
@@ -157,8 +205,16 @@ void Plat_setWindowTitle(const char *title) { N64_fatal("Orcs & Elves", title); 
 
 /* ---------------------------------------------------------------- clock */
 
-uint32_t Plat_uptimeMs(void) { return (uint32_t)get_ticks_ms(); }
-void Plat_delay(uint32_t ms) { wait_ms(ms); }
+uint32_t Plat_uptimeMs(void)
+{
+	return (uint32_t)(get_ticks() / (ticksPerMs ? ticksPerMs : TICKS_PER_SECOND / 1000));
+}
+void Plat_delay(uint32_t ms)
+{
+	uint32_t start = Plat_uptimeMs();
+	while (Plat_uptimeMs() - start < ms)
+		;
+}
 int Plat_isMinimized(void) { return 0; }
 
 /* ---------------------------------------------------------------- controller */

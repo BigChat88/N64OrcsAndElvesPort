@@ -1,6 +1,7 @@
 #include "oe_hw.h"
 #include "oe_vm.h"
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
@@ -27,10 +28,27 @@ int Options_select(int i) {
 
 int Options_softkeyBar(void) { return 0; }
 #else
-/* Options stubs */
-int Options_count(void) { return 0; }
-void Options_row(int i, char *label, char *value) { (void)i; (void)label; (void)value; }
-int Options_select(int i) { (void)i; return 0; }
+/* The port's own row in the Options menu. */
+#include "game.h"
+
+int N64_frameLock = 1; /* 0: as fast as it goes */
+int N64_lockedFps = 30; /* what the lock gives on this television */
+
+int Options_count(void) { return 1; }
+void Options_row(int i, char *label, char *value) {
+	(void)i;
+	strcpy(label, "Frame Rate:");
+	if (N64_frameLock)
+		sprintf(value, "%d FPS", N64_lockedFps);
+	else
+		strcpy(value, "Max");
+}
+int Options_select(int i) {
+	(void)i;
+	N64_frameLock = !N64_frameLock;
+	Game_saveConfig(g_app->game);
+	return 1;
+}
 int Options_softkeyBar(void) { return 0; }
 #endif
 

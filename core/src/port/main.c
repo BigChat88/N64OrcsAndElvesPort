@@ -181,8 +181,8 @@ int main(void)
 	for (;;) {
 		uint32_t now;
 		int n;
+		N64_finishPresent(); /* may wait: read the buttons after it */
 		Plat_pollEvents(ev, 16, &n);
-		N64_finishPresent();
 		for (int i = 0; i < n; i++) {
 			if (ev[i].down) {
 				Applet_HandleEvent(app, EVT_KEY, ev[i].avk, 0);

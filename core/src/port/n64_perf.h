@@ -9,6 +9,7 @@ enum { PERF_FLATS, PERF_WALK, PERF_WALLS, PERF_SPRITES, PERF_WEAPON, PERF_HUD, P
 void Perf_begin(int slot);
 void Perf_end(int slot);
 unsigned long Perf_total(int slot);
+void Perf_pace(unsigned long fields); /* a picture stayed that long */
 void Perf_frame(void);  /* one picture was shown */
 void Perf_report(void); /* log the averages and start over */
 #else

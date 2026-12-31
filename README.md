@@ -24,6 +24,7 @@ Orcs & Elves II is not included yet.
 ## What you need
 
 - An Expansion Pak (8 MB), and a cartridge or emulator with 32 KB SRAM saves.
+- An overclocked console is fine: the game finds out and keeps its normal speed.
 - **Python 3.8+**.
 - **Your own copy of the game**, the BREW release. It must contain:
 
@@ -58,6 +59,9 @@ Orcs & Elves II is not included yet.
 | C-Up | Quick potion menu | Up |
 | L, R | Previous, next weapon | |
 | Start | Menu | |
+
+**Options → Frame Rate** chooses between a steady 30 FPS (25 on PAL televisions)
+and `Max`, as fast as the console can.
 
 A or Start also skips the libdragon animation at power-on.
 

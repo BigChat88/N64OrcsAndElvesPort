@@ -574,13 +574,15 @@ void MenuSystem_paint(MenuSystem *menu) {
   Canvas *cv = menu->canvas;
 
 #ifdef OE_N64
-  /* Catch-up tick, nothing is shown. The first tick of a changed menu still
-   * runs, for visibleItems, and so does a camera flight behind it. */
+  /* Catch-up tick, nothing is shown: only the camera behind the title moves on.
+   * The first tick of a changed menu still runs, for visibleItems. */
   static int paintedId = -1, paintedItem;
   if (OE_shouldSkipPresent() && !menu->dirty && menu->menuId == paintedId &&
-      menu->selected == paintedItem &&
-      (menu->game->skippable == 0 || menu->game->activeCamera == NULL))
+      menu->selected == paintedItem) {
+    if (menu->menuId < 100 && MenuSystem_isBaseMenu(menu))
+      paintMenuMap(menu);
     return;
+  }
   paintedId = menu->menuId;
   paintedItem = menu->selected;
 #endif
