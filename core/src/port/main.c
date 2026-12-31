@@ -18,6 +18,58 @@
  * key is an AVK code in hex, "map N" loads a map, "sram" re-reads the save,
  * "perf" logs the time per phase, "god" makes the player invulnerable, "shot" pauses for a picture. */
 #include <malloc.h>
+/* Draw the view from every open tile in 8 directions; log the time of each part
+ * and the slowest views. */
+static void bench(Applet *app)
+{
+	Render *r = app->render;
+	enum { TOP = 5 };
+	struct { uint32_t us, part[4]; int x, y, a, sprites, walls, nodes; } top[TOP] = {{0}};
+	uint64_t sum = 0;
+	uint32_t n = 0, over = 0, part[4] = {0};
+	N64_setSkipPresent(0);
+	for (int t = 0; t < 1024; t++) {
+		if (r->mapFlags[t] & 1)
+			continue;
+		for (int a = 0; a < 1024; a += 128) {
+			int x = (t % 32) * 64 + 32, y = (t / 32) * 64 + 32, k;
+			uint32_t before[4], us, now;
+			for (k = 0; k < 4; k++)
+				before[k] = Perf_total(k);
+			now = (uint32_t)get_ticks_us();
+			Render_render(r, x, y, app->canvas->viewZ, a);
+			us = (uint32_t)get_ticks_us() - now;
+			if (!r->nodesVisited || r->wallsDrawn < 1)
+				continue;
+			sum += us;
+			n++;
+			over += us > 40000;
+			for (k = 0; k < 4; k++)
+				part[k] += Perf_total(k) - before[k];
+			for (k = 0; k < TOP && top[k].us >= us; k++)
+				;
+			if (k < TOP) {
+				memmove(&top[k + 1], &top[k], sizeof(top[0]) * (size_t)(TOP - 1 - k));
+				top[k].us = us;
+				for (int j = 0; j < 4; j++)
+					top[k].part[j] = Perf_total(j) - before[j];
+				top[k].x = x, top[k].y = y, top[k].a = a;
+				top[k].sprites = r->spritesDrawn, top[k].walls = r->wallsDrawn, top[k].nodes = r->nodesVisited;
+			}
+			N64_audioPump();
+		}
+	}
+	if (!n)
+		return;
+	debugf("BENCH map=%d \"%s\" views=%lu avg=%luus over40ms=%lu%% flats=%lu walk=%lu walls=%lu sprites=%lu\n",
+	       (int)app->canvas->mapId, r->mapName, n, (uint32_t)(sum / n), over * 100 / n, part[0] / n, part[1] / n, part[2] / n,
+	       part[3] / n);
+	for (int k = 0; k < TOP; k++)
+		debugf("  slow %d,%d,%d: %luus flats=%lu walk=%lu walls=%lu sprites=%lu | %d sprites %d walls %d nodes\n", top[k].x,
+		       top[k].y, top[k].a, top[k].us, top[k].part[0], top[k].part[1], top[k].part[2], top[k].part[3],
+		       top[k].sprites, top[k].walls, top[k].nodes);
+}
+
 static void run_script(Applet *app)
 {
 	static FILE *f;
@@ -67,6 +119,8 @@ static void run_script(Applet *app)
 		debugf("map=%d pos=%d,%d ang=%d ", (int)cv->mapId, (int)(cv->destX >> 6), (int)(cv->destY >> 6),
 		       (int)(cv->destAngle & 0x3ff));
 		Perf_report();
+	} else if (!strcmp(cmd, "bench")) {
+		bench(app);
 	} else if (!strcmp(cmd, "god")) {
 		app->player->god = 1;
 	} else if (!strcmp(cmd, "sram")) {

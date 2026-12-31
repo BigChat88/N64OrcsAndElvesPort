@@ -300,7 +300,14 @@ void Canvas_renderView(Canvas *canvas, int x, int y, int angle)
 	Render_render(canvas->render, x, y, canvas->viewZ, angle);
 	if (!OE_shouldSkipPresent()) {
 		Perf_begin(PERF_WEAPON);
+#ifdef OE_N64
+		/* nothing of the view is in the cache yet: keep it so */
+		canvas->render->framebuffer = N64_uncachedView(canvas->render->framebuffer);
 		Combat_drawWeapon(canvas->combat, canvas->shakeX, canvas->shakeY);
+		canvas->render->framebuffer = N64_endView(canvas->render->framebuffer);
+#else
+		Combat_drawWeapon(canvas->combat, canvas->shakeX, canvas->shakeY);
+#endif
 		Perf_end(PERF_WEAPON);
 	}
 	canvas->renderEnd = (int32_t)GETUPTIMEMS();

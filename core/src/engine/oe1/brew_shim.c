@@ -112,6 +112,10 @@ int IBITMAP_FillRect(IBitmap *b, const AEERect *rc, NativeColor c, int rop) {
   return SUCCESS;
 }
 
+#ifdef OE_N64
+typedef struct __attribute__((packed)) { uint64_t v; } Unaligned64;
+#endif
+
 int IBITMAP_BltIn(IBitmap *dst, int xDst, int yDst, int dx, int dy,
                   IBitmap *src, int xSrc, int ySrc, int rop) {
   int i, j;
@@ -156,26 +160,22 @@ int IBITMAP_BltIn(IBitmap *dst, int xDst, int yDst, int dx, int dy,
       uint16_t key = (uint16_t)src->transparent;
       i = 0;
 #ifdef OE_N64
-      if ((((uintptr_t)s ^ (uintptr_t)d) & 2) == 0) {
-        uint32_t key2 = key * 0x10001u;
-        if (((uintptr_t)s & 2) && dx > 0) {
-          if (s[0] != key)
-            d[0] = s[0];
-          i = 1;
+      /* four pixels at a time, the source wherever it is */
+      const uint64_t ones = 0x0001000100010001ull, key4 = key * ones;
+      for (; i < dx && ((uintptr_t)(d + i) & 7); i++)
+        if (s[i] != key)
+          d[i] = s[i];
+      for (; i + 4 <= dx; i += 4) {
+        uint64_t p = ((const Unaligned64 *)(const void *)(s + i))->v, x = p ^ key4;
+        if (!x)
+          continue;
+        if (!((x - ones) & ~x & ones << 15)) { /* no pixel equals the key */
+          *(uint64_t *)(void *)(d + i) = p;
+          continue;
         }
-        for (; i + 2 <= dx; i += 2) {
-          uint32_t p = *(const uint32_t *)(const void *)(s + i);
-          if (p == key2)
-            continue;
-          if ((p >> 16) != key && (p & 0xffff) != key) {
-            *(uint32_t *)(void *)(d + i) = p;
-            continue;
-          }
-          if ((p >> 16) != key)
-            d[i] = (uint16_t)(p >> 16);
-          else
-            d[i + 1] = (uint16_t)p;
-        }
+        for (int k = 0; k < 4; k++)
+          if (s[i + k] != key)
+            d[i + k] = s[i + k];
       }
 #endif
       for (; i < dx; i++)

@@ -231,8 +231,17 @@ void Span_drawXor(void *rv, int x, int y, long long u, int du, int n) {
  * apply the Render.segFlags colour effects (bit 2 grey, bit 3 brighten) and
  * the blend `mode` (pre-scaling the palette into Render.workPalette); stores
  * and returns the span drawer to use (Render.spanFunc). */
+#ifdef OE_N64
+#define ADDS | 1 /* the span drawers ignore this bit; see flushAdd in render.c */
+#else
+#define ADDS
+#endif
 void *Render_setPalette(Render *render, int pal, int mode) {
+#ifdef OE_N64
+  uint16_t *work = hot.workPalette;
+#else
   uint16_t *work = render->workPalette;
+#endif
   const uint16_t *src;
   SpanFn span = Span_drawNormal;
   int i;
@@ -304,24 +313,29 @@ void *Render_setPalette(Render *render, int pal, int mode) {
     span = (mode == 7) ? Span_drawAdditive : Span_drawSubtract;
     for (i = 0; i < 256; i++)
       work[i] = (uint16_t)(src[i] & 0xf7de);
+#ifdef OE_N64
+    if (mode == 7)
+      for (i = 0; i < 256; i++)
+        work[i] |= 1;
+#endif
     render->curPalette = work;
     break;
   case 8: /* additive, 3/4 strength */
     span = Span_drawAdditive;
     for (i = 0; i < 256; i++)
-      work[i] = (uint16_t)(((src[i] >> 1) & 0xf3ce) + ((src[i] >> 2) & 0xf1c6));
+      work[i] = (uint16_t)(((src[i] >> 1) & 0xf3ce) + ((src[i] >> 2) & 0xf1c6)) ADDS;
     render->curPalette = work;
     break;
   case 9: /* additive, 1/2 strength */
     span = Span_drawAdditive;
     for (i = 0; i < 256; i++)
-      work[i] = (uint16_t)((src[i] >> 1) & 0xf3ce);
+      work[i] = (uint16_t)((src[i] >> 1) & 0xf3ce) ADDS;
     render->curPalette = work;
     break;
   case 10: /* additive, 1/4 strength */
     span = Span_drawAdditive;
     for (i = 0; i < 256; i++)
-      work[i] = (uint16_t)((src[i] >> 2) & 0xf1c6);
+      work[i] = (uint16_t)((src[i] >> 2) & 0xf1c6) ADDS;
     render->curPalette = work;
     break;
   case 0xc:
@@ -370,7 +384,7 @@ void *Render_setPalette(Render *render, int pal, int mode) {
 #define FLAT_TEXEL(f) ((f)[(((uint32_t)u & 0x3fffff) >> 16) + (((uint32_t)v >> 10) & 0xfc0)])
 #define FLAT_STEP() (u += du, v += dv)
 
-  static void flatRun(uint16_t *dst, uint16_t *const *tiles, const uint8_t *same,
+  HOT_CODE static void flatRun(uint16_t *dst, uint16_t *const *tiles, const uint8_t *same,
                       int u, int v, int du, int dv, int count, int perTile) {
     uint32_t step = (uint32_t)(du < 0 ? -(uint32_t)du : (uint32_t)du);
     uint32_t dvAbs = (uint32_t)(dv < 0 ? -(uint32_t)dv : (uint32_t)dv);
@@ -437,7 +451,7 @@ void *Render_setPalette(Render *render, int pal, int mode) {
 /* 0x00014790 One horizontal run of floor/ceiling. `tex` is the 32x32 tile map
  * of 64x64 RGB565 flats (uint16_t *[1024]); u/v are world 16.16 positions.
  * perTile = 0 means the whole plane uses one flat (tex[0]). */
-void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
+HOT_CODE void Render_drawFlatSpan(Render *render, int x, int y, void *tex, int u, int v,
                          int du, int dv, int count, int perTile) {
   BrewLight_floor(render, x, y, u, v, du, dv, count, y < render->halfH);
   uint16_t *const *tiles = (uint16_t *const *)tex;
@@ -512,8 +526,6 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
   }
 
 #ifdef OE_N64
-  static int16_t flatTop[MAX_VIEW_W], flatBottom[MAX_VIEW_W];
-  static int16_t upperTop[MAX_VIEW_W], upperBottom[MAX_VIEW_W]; /* empty: top == bottom */
   int flatGaps;
 
   /* The rows Render_drawFloorCeiling would draw: [y0, horizon) and
@@ -538,33 +550,8 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
                render->rNoTexture;
     for (int x = 0; x < render->viewW && x < MAX_VIEW_W; x++)
     {
-      flatTop[x] = flatBottom[x] = (int16_t)horizon;
-      upperTop[x] = upperBottom[x] = 0;
-    }
-  }
-
-  /* A wall drew rows [top, bottom) of column x. */
-  void Render_coverColumn(int x, int top, int bottom) {
-    int hasUpper = upperTop[x] != upperBottom[x];
-    if (hasUpper && top <= upperBottom[x] && bottom >= upperTop[x]) {
-      /* joins the upper range: take it in and place the sum again */
-      if (upperTop[x] < top)
-        top = upperTop[x];
-      if (upperBottom[x] > bottom)
-        bottom = upperBottom[x];
-      hasUpper = 0;
-      upperTop[x] = upperBottom[x] = 0;
-    }
-    if (top <= flatBottom[x] && bottom >= flatTop[x]) {
-      if (top < flatTop[x])
-        flatTop[x] = (int16_t)top;
-      if (bottom > flatBottom[x])
-        flatBottom[x] = (int16_t)bottom;
-    } else if (!hasUpper && bottom < flatTop[x]) {
-      upperTop[x] = (int16_t)top;
-      upperBottom[x] = (int16_t)bottom;
-    } else {
-      flatGaps = 1;
+      hot.flatTop[x] = hot.flatBottom[x] = (int16_t)horizon;
+      hot.upperTop[x] = hot.upperBottom[x] = 0;
     }
   }
 
@@ -574,8 +561,9 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
     int u, v, du, dv, ready;
   } FlatRow;
   static FlatRow flatRow[MAX_VIEW_H];
+  static const uint32_t *gapHidden; /* see "what the large sprites hide" in render.c */
 
-  static void drawGap(Render * render, int x, int y, int width, int horizon) {
+  HOT_CODE static void drawGap(Render * render, int x, int y, int width, int horizon) {
     FlatRow *r = &flatRow[y];
     int ceiling = y < horizon;
     if (!r->ready) {
@@ -599,32 +587,48 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
              rshl(render->viewY, 16);
       r->ready = 1;
     }
-    Render_drawFlatSpan(render, x, y, &render->flatTile[ceiling ? 0x400 : 0],
-                        r->u + rmul(r->du, x), r->v + rmul(r->dv, x), r->du, r->dv, width,
-                        ceiling ? render->ceilFlat == 0 : render->floorFlat == 0);
+    for (int end = x + width; x < end; x += width) {
+      width = end - x;
+      if (gapHidden) { /* leave out the blocks that a sprite is going to fill */
+        int row = y >> 3, next;
+        while (x < end && gapHidden[x >> 3] >> row & 1)
+          x = (x | 7) + 1;
+        if (x >= end)
+          return;
+        width = end - x;
+        next = (x | 7) + 1;
+        while (next < end && !(gapHidden[next >> 3] >> row & 1))
+          next += 8;
+        if (next < end)
+          width = next - x;
+      }
+      Render_drawFlatSpan(render, x, y, &render->flatTile[ceiling ? 0x400 : 0],
+                          r->u + rmul(r->du, x), r->v + rmul(r->dv, x), r->du, r->dv, width,
+                          ceiling ? render->ceilFlat == 0 : render->floorFlat == 0);
+    }
   }
 
   /* Turn one open range of rows per column into row runs, the way Doom builds
    * its visplane spans. part 0: above everything, 1: between the upper range and
    * the horizon range, 2: below. */
-  static void fillPart(Render * render, int part, int y0, int horizon, int y1) {
+  HOT_CODE static void fillPart(Render * render, int part, int y0, int horizon, int y1) {
     static int16_t start[MAX_VIEW_H];
     int x1 = render->clipX1;
     int t1 = 0, b1 = 0; /* open rows of the previous column */
     for (int x = render->clipX0; x <= x1; x++) {
       int t2 = 0, b2 = 0;
       if (x < x1) {
-        int upper = upperTop[x] != upperBottom[x];
+        int upper = hot.upperTop[x] != hot.upperBottom[x];
         if (part == 0) {
           t2 = y0;
-          b2 = upper ? upperTop[x] : flatTop[x];
+          b2 = upper ? hot.upperTop[x] : hot.flatTop[x];
         } else if (part == 1) {
           if (upper) {
-            t2 = upperBottom[x] < y0 ? y0 : upperBottom[x];
-            b2 = flatTop[x];
+            t2 = hot.upperBottom[x] < y0 ? y0 : hot.upperBottom[x];
+            b2 = hot.flatTop[x];
           }
         } else {
-          t2 = flatBottom[x];
+          t2 = hot.flatBottom[x];
           b2 = y1;
         }
         if (b2 <= t2)
@@ -649,8 +653,9 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
   }
 
   /* Fill what the walls left open. */
-  void Render_fillGaps(Render * render) {
+  HOT_CODE void Render_fillGaps(Render * render, const uint32_t *hidden) {
     int y0, horizon, y1;
+    gapHidden = hidden;
     flatRows(render, &y0, &horizon, &y1);
     for (int y = y0; y < y1; y++)
       flatRow[y].ready = 0;
@@ -721,6 +726,9 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
     if (render->clipX1 < xe)
       xe = render->clipX1;
     du = colStep << 4;
+#ifdef OE_N64
+    Render_beginRuns(render, span);
+#endif
 
     for (; xs < xe; xs++) {
       int column = colAcc >> 8;
@@ -751,9 +759,16 @@ void Render_drawFlatRow(Render *render, int x, int y, void *tex, int width,
         if (top + len > render->clipY1)
           len = render->clipY1 - top;
         BrewLight_weapon(render, xs, top, len, blend);
+#ifdef OE_N64
+        Render_drawRun(render, xs, top, u, du, len);
+#else
         SPAN_CALL(span, render, xs, top, u, du, len);
+#endif
       }
     }
+#ifdef OE_N64
+    Render_endRuns(render);
+#endif
   }
 
   /* 0x00029f40 Total run length of a sprite media's bitshape (all columns),

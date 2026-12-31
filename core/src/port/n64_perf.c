@@ -8,6 +8,8 @@ static uint32_t begin[PERF_SLOTS], total[PERF_SLOTS], frames, first, last, worst
 void Perf_begin(int slot) { begin[slot] = (uint32_t)get_ticks_us(); }
 void Perf_end(int slot) { total[slot] += (uint32_t)get_ticks_us() - begin[slot]; }
 
+unsigned long Perf_total(int slot) { return total[slot]; }
+
 void Perf_frame(void)
 {
 	uint32_t now = (uint32_t)get_ticks_us();

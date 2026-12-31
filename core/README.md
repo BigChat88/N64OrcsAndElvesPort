@@ -37,3 +37,12 @@ sh tests/fuzz.sh /tmp/fuzz && /tmp/fuzz GAME_DIR SEED SECONDS_PER_MAP
 The same program can print a checksum of every frame to compare the N64 code with
 the original engine; see the comments in `tests/fuzz.sh` and `tests/fuzz_game.c`.
 Compare a big-endian build: the fast paths assume one.
+
+With `views` as a fourth argument (`fuzz GAME_DIR SEED 1 views`) it draws every
+level from every open tile in eight directions instead: compare that after any
+change to the renderer.
+
+For speed, a script (`SCRIPT=1`, see `src/port/main.c`) can call `bench`, which
+times those views on the console and lists the slowest. The functions marked
+`HOT_CODE` have to fit in the 16 KB instruction cache together
+(`mips64-elf-size -A build/src/engine/oe1/render.o`, section `.text.oe_hot`).

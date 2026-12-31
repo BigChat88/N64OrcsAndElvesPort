@@ -31,7 +31,7 @@ Sprite *Render_spriteAt(Render *render, int idx1) {
 
 /* 0x0002aa68 World (x, y) -> view space with the 2x3 matrix Render.viewMatrix.
  */
-void Render_transformPoint(Render *r, int *pt) {
+HOT_CODE void Render_transformPoint(Render *r, int *pt) {
   int x = pt[0], y = pt[1];
   pt[1] =
       rmul(r->viewMatrix[3], x) + rmul(r->viewMatrix[4], y) + r->viewMatrix[5];
@@ -41,7 +41,7 @@ void Render_transformPoint(Render *r, int *pt) {
 
 /* 0x0001f7e8 Project a view-space point for sprite walls (scale
  * Render.width16). */
-void Render_projectX(Render *render, int *pt) {
+HOT_CODE void Render_projectX(Render *render, int *pt) {
   int lateral = pt[1];
   int scale = rdiv64(rlsl64(render->width16, 16), pt[0]);
   pt[1] = scale;
@@ -51,7 +51,7 @@ void Render_projectX(Render *render, int *pt) {
 
 /* 0x0001f834 Project a view-space point for textured walls (scale
  * Render.maxX16). */
-void Render_projectY(Render *render, int *pt) {
+HOT_CODE void Render_projectY(Render *render, int *pt) {
   int lateral = pt[1];
   int scale = rdiv64(rlsl64(render->maxX16, 16), pt[0]);
   pt[1] = scale;
@@ -74,7 +74,7 @@ void Render_clipLerpVertex(Render *render, int *out, int *seg, int d0, int d1) {
 /* 0x00007120 Clip a view-space segment {x1,y1,z1,x2,y2,z2} to the 90-degree
  * frustum (x + y >= 0, x - y >= 0) and the near plane x >= 4.0.
  * Returns 0 when nothing is left. */
-int Render_clipSegmentNear(Render *render, int *seg) {
+HOT_CODE int Render_clipSegmentNear(Render *render, int *seg) {
   int *v1 = seg, *v2 = seg + 3;
   int a, b;
 
@@ -191,7 +191,7 @@ int Render_isBoxOccluded(Render *render, short *bbox) {
 /* 0x00021c8c Clip and project a view-space segment and send it to the right
  * rasterizer. Returns 1 when nothing was drawn. Map walls mark their line as
  * seen on the automap (0x80) and as visited this frame (0x800000). */
-int Render_drawLineSeg(Render *render, void *segp) {
+HOT_CODE int Render_drawLineSeg(Render *render, void *segp) {
   Line *seg = segp;
   int *p = &seg->x1;
   uint32_t flags;
@@ -228,7 +228,7 @@ int Render_drawLineSeg(Render *render, void *segp) {
 /* 0x000205cc Draw a world-space segment (in place: it gets transformed). Back
  * faces are skipped unless two-sided, which swaps the ends instead. The drunk
  * wobble shifts every wall except the occluders. */
-int Render_drawLine(Render *render, void *linep) {
+HOT_CODE int Render_drawLine(Render *render, void *linep) {
   Line *line = linep;
 
   if (rmul(line->y2 - line->y1, line->x1 - render->viewX) +
@@ -261,6 +261,35 @@ int Render_drawLine(Render *render, void *linep) {
 }
 
 #ifdef OE_N64
+/* What walls and sprites use per column, in one piece so that no two parts of it
+ * want the same lines of the 8 KB data cache. */
+HotData hot;
+
+/* A wall drew rows [top, bottom) of column x. */
+HOT_CODE static void coverColumn(int x, int top, int bottom) {
+  int hasUpper = hot.upperTop[x] != hot.upperBottom[x];
+  if (hasUpper && top <= hot.upperBottom[x] && bottom >= hot.upperTop[x]) {
+    /* joins the upper range: take it in and place the sum again */
+    if (hot.upperTop[x] < top)
+      top = hot.upperTop[x];
+    if (hot.upperBottom[x] > bottom)
+      bottom = hot.upperBottom[x];
+    hasUpper = 0;
+    hot.upperTop[x] = hot.upperBottom[x] = 0;
+  }
+  if (top <= hot.flatBottom[x] && bottom >= hot.flatTop[x]) {
+    if (top < hot.flatTop[x])
+      hot.flatTop[x] = (int16_t)top;
+    if (bottom > hot.flatBottom[x])
+      hot.flatBottom[x] = (int16_t)bottom;
+  } else if (!hasUpper && bottom < hot.flatTop[x]) {
+    hot.upperTop[x] = (int16_t)top;
+    hot.upperBottom[x] = (int16_t)bottom;
+  } else {
+    flatGaps = 1;
+  }
+}
+
 /* Walls collect the slices of four neighbouring columns and write the rows they
  * share with one 64-bit store, working out repeated columns only once. */
 #define MAX_SLICES 4 /* per column: a wall is at most 256 units tall */
@@ -274,13 +303,15 @@ typedef struct {
   WallSlice slice[4][MAX_SLICES];
 } WallGroup;
 
-static void wallRows(uint16_t *dst, int stride, const uint16_t *pal,
+HOT_CODE static void wallRows(uint16_t *dst, int stride, const uint16_t *pal,
                      const WallSlice *w, int from, int to) {
-  int32_t f = w->f + rmul(w->du, from - w->y);
+  const uint8_t *tex = w->tex;
+  int32_t du = w->du, f = w->f + rmul(du, from - w->y);
+  int n = to - from;
   dst += rmul(stride, from);
-  for (; from < to; from++) {
-    *dst = pal[w->tex[f >> 12]];
-    f += w->du;
+  for (; n > 0; n--) {
+    *dst = pal[tex[f >> 12]];
+    f += du;
     dst += stride;
   }
 }
@@ -316,7 +347,7 @@ static int sameColumn(const WallSlice *a, const WallSlice *b) {
   return a->tex == b->tex && a->f == b->f && a->du == b->du && a->y == b->y;
 }
 
-static void sharedRows(uint16_t *p, int stride, const uint16_t *pal,
+HOT_CODE static void sharedRows(uint16_t *p, int stride, const uint16_t *pal,
                        const WallSlice *const *w, int from, int n) {
   switch (sameColumn(w[0], w[1]) << 2 | sameColumn(w[1], w[2]) << 1 |
           sameColumn(w[2], w[3])) {
@@ -332,7 +363,7 @@ static void sharedRows(uint16_t *p, int stride, const uint16_t *pal,
 }
 
 /* Draw and empty the group whose first column is x. */
-static void drawWallGroup(Render *render, WallGroup *g, int x) {
+HOT_CODE static void drawWallGroup(Render *render, WallGroup *g, int x) {
   const uint16_t *pal = render->curPalette;
   uint16_t *dst = render->framebuffer + x;
   int stride = Render_pitch(render);
@@ -375,13 +406,239 @@ static void drawWallGroup(Render *render, WallGroup *g, int x) {
   }
   g->slices[0] = g->slices[1] = g->slices[2] = g->slices[3] = 0;
 }
+
+/* ---- drawing the runs of a sprite ---- */
+
+/* Adding a flame to the view reads and writes uncached memory for every pixel.
+ * Collect four columns of the sprite in the cache instead and add them with one
+ * 64-bit read and write per row. Bit 0 of every colour of an additive palette is
+ * set (Render_setPalette) and marks the pixels that were drawn. */
+#define LANES(v) ((v) * 0x0001000100010001ull)
+static int addFrom = MAX_VIEW_H, addTo;
+static int addTop[4], addBottom[4]; /* the rows each column has so far */
+static int addX; /* the first of the four columns, plus Runs.shift */
+
+HOT_CODE static void flushAdd(const Render *render, int x) {
+  int stride = Render_pitch(render) / 4;
+  uint64_t *p = (uint64_t *)(void *)(render->framebuffer + x) + rmul(stride, addFrom);
+  for (int y = addFrom; y < addTo; y++, p += stride) {
+    uint64_t s = hot.addRows[y], drawn, sum, carry, d;
+    if (!s)
+      continue;
+    hot.addRows[y] = 0;
+    drawn = s & LANES(1);
+    d = *p;
+    /* Span_drawAdditive for four pixels. The lowest bit of every channel does
+     * not count, so halving keeps the carries inside the 16 bits. */
+    sum = ((s >> 1) & LANES(0x7bef)) + ((d >> 1) & LANES(0x7bef));
+    carry = sum & LANES(0x8410);
+    sum = ((sum & LANES(0x7bef)) | carry >> 1 | carry >> 2 | carry >> 3) << 1;
+    if (drawn != LANES(1)) {
+      uint64_t mask = (drawn << 16) - drawn;
+      sum = (sum & mask) | (d & ~mask);
+    }
+    *p = sum;
+  }
+  addFrom = MAX_VIEW_H;
+  addTo = 0;
+  addBottom[0] = addBottom[1] = addBottom[2] = addBottom[3] = 0;
+}
+
+/* One run of n rows for `same` equal columns, the first of them x. `shift` is
+ * how far the 64-bit groups are from multiples of four. */
+HOT_CODE static void blendRun(const Render *render, int x, int same, int shift, int y,
+                              int64_t u, int du, int n) {
+  const uint8_t *tex = render->texels + (int32_t)(u >> 12);
+  const uint16_t *pal = render->curPalette;
+  int32_t f = (int32_t)(u & 0xfff);
+  int c = (x + shift) & 3;
+  uint16_t *p;
+
+  if (y < addBottom[c] && y + n > addTop[c]) /* pushed down by the ceiling: adds twice */
+    flushAdd(render, x - c);
+  for (int i = c; i < c + same; i++) {
+    if (addBottom[i] == 0) {
+      addTop[i] = y;
+      addBottom[i] = y + n;
+    } else if (y < addTop[i]) {
+      addTop[i] = y;
+    } else {
+      addBottom[i] = y + n;
+    }
+  }
+  if (y < addFrom)
+    addFrom = y;
+  if (y + n > addTo)
+    addTo = y + n;
+  p = (uint16_t *)(void *)&hot.addRows[y] + c;
+  if (same == 4) {
+    for (; n > 0; n--, p += 4, f += du) {
+      uint32_t v = pal[tex[f >> 12]];
+      v |= v << 16;
+      *(uint64_t *)(void *)p = (uint64_t)v << 32 | v;
+    }
+  } else if (same == 1) {
+    for (; n > 0; n--, p += 4, f += du)
+      *p = pal[tex[f >> 12]];
+  } else {
+    for (; n > 0; n--, p += 4, f += du) {
+      uint16_t v = pal[tex[f >> 12]];
+      p[0] = v;
+      p[1] = v;
+      if (same > 2)
+        p[2] = v;
+    }
+  }
+}
+
+/* The same for opaque sprites, straight to the view. */
+HOT_CODE static void plainRun(Render *render, int x, int same, int y, int64_t u, int du,
+                              int n) {
+  const uint8_t *tex = render->texels + (int32_t)(u >> 12);
+  const uint16_t *pal = render->curPalette;
+  int32_t f = (int32_t)(u & 0xfff);
+  int stride = Render_pitch(render);
+  uint16_t *p = Render_viewPixel(render, x, y);
+
+  if (same == 1) {
+    for (; n > 0; n--, p += stride, f += du)
+      *p = pal[tex[f >> 12]];
+  } else if (same == 4) {
+    for (; n > 0; n--, p += stride, f += du) {
+      uint32_t v = pal[tex[f >> 12]];
+      v |= v << 16;
+      *(uint64_t *)(void *)p = (uint64_t)v << 32 | v;
+    }
+  } else if (same == 2 && ((uintptr_t)p & 3) == 0) {
+    for (; n > 0; n--, p += stride, f += du) {
+      uint32_t v = pal[tex[f >> 12]];
+      *(uint32_t *)(void *)p = v << 16 | v;
+    }
+  } else {
+    for (; n > 0; n--, p += stride, f += du) {
+      uint16_t v = pal[tex[f >> 12]];
+      p[0] = v;
+      p[1] = v;
+      if (same > 2)
+        p[2] = v;
+    }
+  }
+}
+
+typedef struct {
+  void *span;
+  int adds, plain, shift;
+} Runs;
+
+static inline __attribute__((always_inline)) void beginRuns(Runs *r, const Render *render,
+                                                            void *span) {
+  r->span = span;
+  r->adds = span == (void *)Span_drawAdditive;
+  r->plain = span == (void *)Span_drawNormal;
+  r->shift = (int)((uintptr_t)render->framebuffer >> 1) & 3;
+}
+static inline __attribute__((always_inline)) void addColumn(const Runs *r, Render *render,
+                                                            int x) {
+  int group = (x + r->shift) & ~3;
+  if (r->adds && group != addX) {
+    if (addTo)
+      flushAdd(render, addX - r->shift);
+    addX = group;
+  }
+}
+static inline __attribute__((always_inline)) void
+drawRun(const Runs *r, Render *render, int x, int same, int y, int64_t u, int du, int n) {
+  if (r->adds)
+    blendRun(render, x, same, r->shift, y, u, du, n);
+  else if (r->plain)
+    plainRun(render, x, same, y, u, du, n);
+  else
+    SPAN_CALL(r->span, render, x, y, u, du, n);
+}
+static inline __attribute__((always_inline)) void endRuns(const Runs *r, Render *render) {
+  if (addTo)
+    flushAdd(render, addX - r->shift);
+}
+
+/* For the weapon (Render_draw2DSprite), column by column. */
+static Runs weapon;
+void Render_beginRuns(Render *render, void *span) { beginRuns(&weapon, render, span); }
+void Render_drawRun(Render *render, int x, int y, int64_t u, int du, int n) {
+  if (n <= 0)
+    return;
+  addColumn(&weapon, render, x);
+  drawRun(&weapon, render, x, 1, y, u, du, n);
+}
+void Render_endRuns(Render *render) { endRuns(&weapon, render); }
+
+/* ---- what the large sprites hide ----
+ * Close up a dragon paints over most of the room, and its own parts over each
+ * other. So Render_drawSprite only records what it wants drawn; the records are
+ * looked at nearest first, and the blocks of 8 x 8 pixels that a large opaque
+ * sprite fills completely are noted. Everything is then drawn in the original
+ * order, but leaves out what lies in blocks that a later sprite fills. */
+#define MAX_RECORDS 1024
+#define MAX_LARGE 12
+#define STRIPS (MAX_VIEW_W / 8)
+#define LARGE_W 32 /* smaller ones are not worth looking at */
+#define LARGE_H 48
+/* how much of the view (in percent) large sprites must cover to look for hidden
+ * floor and sprites, and to walk the walls twice for hidden walls */
+#define HIDE_FROM 60
+#define WALLS_FROM 150
+typedef struct {
+  Line seg;
+  int32_t zOffset, spriteScale, segFlags;
+  uint8_t mode, wall;
+  int8_t hidden; /* index into hiddenBy, or -1 */
+} SpriteRecord;
+static SpriteRecord records[MAX_RECORDS];
+static int numRecords, recording;
+/* per strip of 8 columns, bit r: rows 8r..8r+7 are filled by one of the nearest
+ * sprites 0..index */
+static uint32_t hiddenBy[MAX_LARGE][STRIPS];
+static int numLarge;
+static const uint32_t *hidden; /* for what is being drawn */
+static int depthOnly; /* Render_rasterizeWall only updates columnZ */
+
+static int recordSprite(const Render *render, const Line *seg, int wall) {
+  if (!recording)
+    return 0;
+  if (numRecords < MAX_RECORDS) {
+    SpriteRecord *s = &records[numRecords++];
+    s->seg = *seg;
+    s->zOffset = render->zOffset;
+    s->spriteScale = render->spriteScale;
+    s->segFlags = render->segFlags;
+    s->mode = render->blendMode;
+    s->wall = (uint8_t)wall;
+    s->hidden = -1;
+  }
+  return 1;
+}
+
+/* the blocks that rows [top, bottom) touch */
+static inline uint32_t touchedBlocks(int top, int bottom) {
+  return (uint32_t)((2ull << ((bottom - 1) >> 3)) - (1ull << (top >> 3)));
+}
+
+/* Cut the hidden blocks off both ends of rows [*top, *bottom); 0 if none is left. */
+static inline int trimRows(uint32_t hiddenRows, int *top, int *bottom) {
+  if (!(touchedBlocks(*top, *bottom) & ~hiddenRows))
+    return 0;
+  while (hiddenRows >> (*top >> 3) & 1)
+    *top = (*top | 7) + 1;
+  while (hiddenRows >> ((*bottom - 1) >> 3) & 1)
+    *bottom = (*bottom - 1) & ~7;
+  return 1;
+}
 #endif
 
 /* 0x0000a0bc Textured wall: one vertical span per column, 0x75 (117) texels
  * per 64 world units in both directions. Walls flagged 0xc0010000 run from
  * the floor height to the ceiling height in 64-unit slices, each slice
  * repeating the texture. Returns 1 if nothing was drawn. */
-int Render_rasterizeWall(Render *render, void *segp) {
+HOT_CODE int Render_rasterizeWall(Render *render, void *segp) {
   Line *seg = segp;
   int result = 1;
   int dx = seg->x2 - seg->x1;
@@ -391,6 +648,10 @@ int Render_rasterizeWall(Render *render, void *segp) {
 
   if (dx <= 0)
     return 1;
+#ifdef OE_N64
+  if (recordSprite(render, seg, 1))
+    return 0;
+#endif
   render->wallsDrawn++;
 
   /* per-column steps of the scale (1/z) and the texture coordinate */
@@ -444,6 +705,11 @@ int Render_rasterizeWall(Render *render, void *segp) {
     column = rsmulhi(scale, curU) % 0x75;
     if (!(seg->flags & LINE_NO_DEPTH))
       render->columnZ[x] = depth;
+#ifdef OE_N64
+    if (depthOnly)
+      continue;
+    const uint32_t hiddenRows = hidden ? hidden[x >> 3] : 0;
+#endif
 
     du = scale >> 3;
     tex = (int64_t)texOfs + rmul(0x75, column);
@@ -499,20 +765,30 @@ int Render_rasterizeWall(Render *render, void *segp) {
         result = 0;
         BrewLight_span(render, x, screenY, len, a, 0);
 #ifdef OE_N64
-        if (plain && group.slices[x & 3] < MAX_SLICES) {
+        int y = screenY, end = screenY + len;
+        if (hiddenRows) {
+          if (!trimRows(hiddenRows, &y, &end))
+            end = y; /* still a wall in front of the floor */
+          else
+            uu += rmul(du, y - screenY);
+        }
+        if (end == y) {
+        } else if (plain && group.slices[x & 3] < MAX_SLICES) {
           WallSlice *w = &group.slice[x & 3][group.slices[x & 3]++];
-          w->y = screenY;
-          w->len = len;
+          w->y = y;
+          w->len = end - y;
           w->tex = texels + (int32_t)(uu >> 12);
           w->f = (int32_t)(uu & 0xfff);
           w->du = du;
         } else
-#endif
+          SPAN_CALL(span, render, x, y, uu, du, end - y);
+#else
         SPAN_CALL(span, render, x, screenY, uu, du, len);
+#endif
 #ifdef OE_N64
         if (covBottom < 0)
           covTop = screenY;
-        else if (covBottom != screenY)
+        else if (covBottom != screenY && render->curLine >= 0)
           flatGaps = 1;
         covBottom = screenY + len;
 #endif
@@ -521,8 +797,8 @@ int Render_rasterizeWall(Render *render, void *segp) {
       top -= 0x40;
     }
 #ifdef OE_N64
-    if (covBottom >= 0 && x < MAX_VIEW_W)
-      Render_coverColumn(x, covTop, covBottom);
+    if (covBottom >= 0 && render->curLine >= 0 && x < MAX_VIEW_W)
+      coverColumn(x, covTop, covBottom);
     if ((x & 3) == 3)
       drawWallGroup(render, &group, x & ~3);
 #endif
@@ -556,7 +832,7 @@ static inline int spritePixels(const Render *render, int n, int a, int oneScale,
 /* 0x0000a384 Sprite drawn as a wall segment (billboards and wall-aligned
  * decorations): bitshape column runs scaled by 1/depth. Shapes are 0x58
  * units tall, runs stored bottom-up. Returns 1 if nothing was drawn. */
-int Render_rasterizeWall2(Render *render, void *segp) {
+HOT_CODE int Render_rasterizeWall2(Render *render, void *segp) {
   Line *seg = segp;
   const int16_t *shape = render->shapeData;
   int result = 1;
@@ -568,6 +844,10 @@ int Render_rasterizeWall2(Render *render, void *segp) {
 
   if (dx <= 0)
     return 1;
+#ifdef OE_N64
+  if (recordSprite(render, seg, 0))
+    return 0;
+#endif
   render->spriteWallsDrawn++;
 
   dAdX = rdiv64(rlsl64(seg->y2 - seg->y1, 16), dx);
@@ -598,6 +878,27 @@ int Render_rasterizeWall2(Render *render, void *segp) {
   texBase = (int32_t)((uint32_t)(uint16_t)shape[ofs] |
                       ((uint32_t)(uint16_t)shape[ofs + 1] << 16));
 
+#ifdef OE_N64
+  Runs draw;
+  beginRuns(&draw, render, span);
+  /* the blocks it could touch */
+  uint32_t box = ~0u;
+  if (hidden) {
+    int top = render->clipY0, bottom = render->clipY1;
+    if (oneScale && !(seg->flags & LINE_CLIP_CEIL) && a > 0 && a < 0x7fffffff / 0x58 &&
+        render->spriteScale > 0) {
+      int feet = render->halfH + (rmul(a, render->viewZ - (render->zOffset - 0x20)) >> 17) + 1;
+      int head = feet - ((rmul(0x58, a) / render->spriteScale) >> 1) - 2;
+      if (head > top)
+        top = head;
+      if (feet < bottom)
+        bottom = feet;
+    }
+    if (top >= bottom)
+      return 1;
+    box = touchedBlocks(top, bottom);
+  }
+#endif
   int prevPreA = 0, prevDepth = 0, prevScale = 0;
   for (; x < xEnd; x++) {
     int preA = a, curU = u;
@@ -606,6 +907,11 @@ int Render_rasterizeWall2(Render *render, void *segp) {
 
     a += dAdX;
     u += dUdX;
+#ifdef OE_N64
+    const uint32_t hiddenRows = hidden ? hidden[x >> 3] : 0;
+    if (!(box & ~hiddenRows))
+      continue; /* the whole height is */
+#endif
     depth = (preA == prevPreA) ? prevDepth : ((0x40000000 / preA) << 2);
     if (render->columnZ[x] < depth && !(render->segFlags & 2))
       continue;
@@ -616,6 +922,19 @@ int Render_rasterizeWall2(Render *render, void *segp) {
     }
     scale = prevScale;
     column = rsmulhi(scale, curU);
+#ifdef OE_N64
+    addColumn(&draw, render, x);
+    /* An enlarged billboard repeats its columns: draw the equal ones of this
+     * 64-bit group together. */
+    int same = 1;
+    if (oneScale && (draw.adds || draw.plain))
+      while (((x + same + draw.shift) & 3) != 0 && x + same < xEnd &&
+             rsmulhi(scale, u) == column &&
+             (render->columnZ[x + same] >= depth || (render->segFlags & 2))) {
+        u += dUdX;
+        same++;
+      }
+#endif
 
     du = scale >> 3;
     run = shape[ofs + 4 + column] + ofs + 2;
@@ -664,15 +983,211 @@ int Render_rasterizeWall2(Render *render, void *segp) {
         continue;
       result = 0;
       BrewLight_span(render, x, top, len, a, 1);
+#ifdef OE_N64
+      int step = (flags & LINE_MIRROR) ? -du : du;
+      if (hiddenRows) { /* cut off the ends that will be painted over */
+        int end = top + len, y = top;
+        if (!trimRows(hiddenRows, &y, &end))
+          continue;
+        uu += rmul(step, y - top);
+        top = y;
+        len = end - y;
+      }
+      drawRun(&draw, render, x, same, top, uu, step, len);
+    }
+    x += same - 1;
+#else
       SPAN_CALL(span, render, x, top, uu, (flags & LINE_MIRROR) ? -du : du,
                 len);
     }
+#endif
   }
+#ifdef OE_N64
+  endRuns(&draw, render);
+#endif
   return result;
 }
 
+#ifdef OE_N64
+/* the blocks that lie inside rows [top, bottom), or stick out of the view only */
+static inline uint32_t insideBlocks(const Render *render, int top, int bottom) {
+  if (top > render->clipY0)
+    top += 7;
+  if (bottom == render->clipY1)
+    bottom += 7;
+  return (top >> 3) < (bottom >> 3) ? touchedBlocks(top & ~7, bottom & ~7) : 0;
+}
+
+/* Note the blocks an opaque billboard fills in fill[]. The geometry is that of
+ * Render_rasterizeWall2. Returns 0 if there are none. */
+static int filledBlocks(const Render *render, const SpriteRecord *s, uint32_t *fill) {
+  const Line *seg = &s->seg;
+  const int16_t *shape = render->shapeData + render->spriteMap[seg->texture].ofs;
+  int dx = seg->x2 - seg->x1, a, x, xEnd, u, dUdX, dAdX, lastA = 0;
+  int depth = 0, scale = 0, eyeOfs = 0, floorY = 0, ceilY = 0;
+  uint32_t any = 0;
+
+  dAdX = rdiv64(rlsl64(seg->y2 - seg->y1, 16), dx);
+  dUdX = rdiv64(rlsl64(seg->z2 - seg->z1, 16), dx);
+  x = (seg->x1 + 0xffff) >> 16;
+  xEnd = (seg->x2 + 0xffff) >> 16;
+  if (render->clipX0 > x)
+    x = render->clipX0;
+  if (render->clipX1 < xEnd)
+    xEnd = render->clipX1;
+  /* u and a step by rounded amounts from the first column that is drawn */
+  u = (int32_t)(rmul64(rshl(x, 16) - seg->x1, dUdX) >> 16) + seg->z1;
+  a = (int32_t)(rmul64(rshl(x, 16) - seg->x1, dAdX) >> 16) + seg->y1;
+  u += rmul(-x & 7, dUdX);
+  a += rmul(-x & 7, dAdX);
+  x = (x + 7) & ~7; /* whole strips only */
+  xEnd &= ~7;
+  if (x >= xEnd)
+    return 0;
+  for (; x < xEnd; x += 8) {
+    uint32_t strip = ~0u;
+    for (int c = 0; c < 8; c++, u += dUdX, a += dAdX) {
+      const int16_t *run;
+      uint32_t column = 0;
+      int b = a + dAdX; /* Render_rasterizeWall2 places the rows with the next one */
+      if (!strip)
+        continue;
+      if (a <= 0 || b <= 0) {
+        strip = 0;
+        continue;
+      }
+      if (a != lastA) {
+        lastA = a;
+        depth = (0x40000000 / a) << 2;
+        scale = rdiv64(rlsl64(s->spriteScale, 16), a);
+        eyeOfs = rmul(b, render->viewZ - (s->zOffset - 0x20)) >> 17;
+        floorY = (rmul(render->viewZ - render->floorZ, b) >> 17) + render->halfH;
+        ceilY = (rmul(render->viewZ - render->ceilZ, b) >> 17) + render->halfH;
+      }
+      if (render->columnZ[x + c] < depth) {
+        strip = 0;
+        continue;
+      }
+      run = shape + 2 + shape[4 + rsmulhi(scale, u)];
+      int bottom = -1, top = -1;
+      for (; (run[0] & 0xff) != SHAPE_END; run += 2) { /* downwards */
+        int len = (rmul(run[0] >> 8, b) / s->spriteScale) >> 1;
+        int y = render->halfH - ((rmul(0x58 - (run[0] & 0xff), b) / s->spriteScale) >> 1) + eyeOfs;
+        if ((seg->flags & LINE_CLIP_CEIL) && y < ceilY)
+          y = ceilY;
+        int e = y + len;
+        if (e > floorY)
+          e = floorY;
+        if (e > render->clipY1)
+          e = render->clipY1;
+        if (y < render->clipY0)
+          y = render->clipY0;
+        if (e <= y)
+          continue;
+        if (y == bottom) {
+          bottom = e; /* goes on where the last one ended */
+        } else {
+          column |= insideBlocks(render, top, bottom);
+          top = y;
+          bottom = e;
+        }
+      }
+      column |= insideBlocks(render, top, bottom);
+      strip &= column;
+    }
+    fill[x >> 3] |= strip;
+    any |= strip;
+  }
+  return any != 0;
+}
+
+static int isLarge(const SpriteRecord *s) {
+  return !s->wall && s->mode == 0 && !(s->seg.flags & LINE_MIRROR) && !(s->segFlags & 3) &&
+         s->spriteScale > 0 && s->seg.y1 < 0x7fffffff / 0x58 && s->seg.y2 < 0x7fffffff / 0x58 &&
+         s->seg.x2 - s->seg.x1 >= LARGE_W << 16 &&
+         (int64_t)s->seg.y1 * 0x2c >= (int64_t)LARGE_H * s->spriteScale;
+}
+
+/* Let the sprites say what they draw. Returns how much of the view the large ones
+ * could hide, in percent. */
+static int recordSprites(Render *render) {
+  Sprite *sprite;
+  int area = 0;
+  /* the walls are drawn after this and use some of the same variables */
+  const Line seg = render->seg;
+  const int zOffset = render->zOffset, spriteScale = render->spriteScale;
+  const int segFlags = render->segFlags, blendMode = render->blendMode, curLine = render->curLine;
+  numRecords = numLarge = 0;
+  recording = 1;
+  for (sprite = render->sortedSprites; sprite != NULL; sprite = sprite->sortNext) {
+    render->spritesDrawn++;
+    Render_drawSprite(render, sprite);
+  }
+  recording = 0;
+  render->seg = seg;
+  render->zOffset = zOffset;
+  render->spriteScale = spriteScale;
+  render->segFlags = segFlags;
+  render->blendMode = (uint8_t)blendMode;
+  render->curLine = curLine;
+  if (render->viewW > MAX_VIEW_W || render->viewH > MAX_VIEW_H || render->rNoTexture ||
+      (((uintptr_t)render->framebuffer >> 1) & 3) != 0)
+    return 0; /* (the last: columns are drawn in groups that cross the strips) */
+  for (int i = 0; i < numRecords; i++) {
+    const SpriteRecord *s = &records[i];
+    if (s->wall && !(s->seg.flags & LINE_NO_DEPTH))
+      return 0; /* takes part in the depth test of the following ones */
+    if (isLarge(s)) {
+      int x1 = s->seg.x1 >> 16, x2 = s->seg.x2 >> 16, h = render->viewH;
+      int64_t tall = (int64_t)s->seg.y1 * 0x2c;
+      if (x1 < 0)
+        x1 = 0;
+      if (x2 > render->viewW)
+        x2 = render->viewW;
+      if (tall < (int64_t)h * s->spriteScale)
+        h = (int)(tall / s->spriteScale);
+      if (x2 > x1)
+        area += (x2 - x1) * h;
+    }
+  }
+  return area ? 1 + area * 100 / (render->viewW * render->viewH) : 0;
+}
+
+/* Find the blocks they hide, once the depth of the walls is known. */
+static void findHidden(Render *render) {
+  for (int i = numRecords - 1; i >= 0; i--) {
+    SpriteRecord *s = &records[i];
+    s->hidden = (int8_t)(numLarge - 1);
+    if (numLarge == MAX_LARGE || !isLarge(s))
+      continue;
+    if (numLarge)
+      memcpy(hiddenBy[numLarge], hiddenBy[numLarge - 1], sizeof(hiddenBy[0]));
+    else
+      memset(hiddenBy[0], 0, sizeof(hiddenBy[0]));
+    if (filledBlocks(render, s, hiddenBy[numLarge]))
+      numLarge++;
+  }
+}
+
+HOT_CODE static void drawCollected(Render *render) {
+  for (int i = 0; i < numRecords; i++) {
+    SpriteRecord *s = &records[i];
+    render->zOffset = s->zOffset;
+    render->spriteScale = s->spriteScale;
+    render->segFlags = s->segFlags;
+    render->blendMode = s->mode;
+    hidden = s->hidden >= 0 ? hiddenBy[s->hidden] : NULL;
+    if (s->wall)
+      Render_rasterizeWall(render, &s->seg);
+    else
+      Render_rasterizeWall2(render, &s->seg);
+  }
+  hidden = NULL;
+}
+#endif
+
 /* Copy a map line into the temp segment used by the drawers. */
-static void loadSeg(Render *render, const Line *line) {
+HOT_CODE static void loadSeg(Render *render, const Line *line) {
   render->seg.x1 = line->x1;
   render->seg.y1 = line->y1;
   render->seg.z1 = line->z1;
@@ -682,14 +1197,14 @@ static void loadSeg(Render *render, const Line *line) {
 }
 
 /* Animated wall textures: 4 frames, 256 ms each, phase-shifted per texture. */
-static int16_t animTexture(Render *render, int tex) {
+HOT_CODE static int16_t animTexture(Render *render, int tex) {
   return (int16_t)((((uint32_t)(render->frameTime + tex * 3) >> 8) & 3) +
                    render->wallBase[tex]);
 }
 
 /* 0x0000b044 Draw the walls of a visible leaf: its static lines (moving
  * lines are skipped here), then the dynamic lines linked to the leaf. */
-void Render_drawLeafLines(Render *render, void *leafp) {
+HOT_CODE void Render_drawLeafLines(Render *render, void *leafp) {
   Node *leaf = leafp;
   int count = (int)(leaf->args2 >> 16);
   int i;
@@ -942,15 +1457,40 @@ void Render_renderScene(Render *render, int x, int y, int angle) {
     int columns = render->viewW < MAX_VIEW_W ? render->viewW : MAX_VIEW_W;
     memcpy(closed, render->columnZ, (size_t)columns * sizeof(closed[0]));
     Render_beginGaps(render);
+    int large = 0;
+    Perf_begin(PERF_SPRITES);
+    if (!render->rSkipSprites)
+      large = recordSprites(render);
+#ifdef OE_SCRIPT
+    if (N64_verify)
+      large = 0; /* N64_checkView compares the walls and floor alone */
+#endif
+    Perf_end(PERF_SPRITES);
     if (!flatGaps) {
       Perf_begin(PERF_WALLS);
+      if (large > WALLS_FROM) {
+        /* worth walking the walls once more: only their depth first */
+        depthOnly = 1;
+        for (leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
+          Render_drawLeafLines(render, leaf);
+        depthOnly = 0;
+        findHidden(render);
+        large = 0;
+        memcpy(render->columnZ, closed, (size_t)columns * sizeof(closed[0]));
+        render->wallsDrawn = 0;
+        render->f1f198 = 0;
+        hidden = numLarge ? hiddenBy[numLarge - 1] : NULL;
+      }
       for (leaf = sentinel->visNext; leaf != sentinel; leaf = leaf->visNext)
         Render_drawLeafLines(render, leaf);
+      hidden = NULL;
       Perf_end(PERF_WALLS);
+      if (large > HIDE_FROM)
+        findHidden(render);
     }
     Perf_begin(PERF_FLATS);
     if (!flatGaps)
-      Render_fillGaps(render);
+      Render_fillGaps(render, numLarge ? hiddenBy[numLarge - 1] : NULL);
     else {
       render->clipY0 = viewOpenY0;
       render->clipY1 = viewOpenY1;
@@ -980,12 +1520,20 @@ void Render_renderScene(Render *render, int x, int y, int angle) {
 #endif
 
   Perf_begin(PERF_SPRITES);
+#ifdef OE_N64
+  if (!render->rSkipSprites) {
+    if (render->rSkipLines)
+      recordSprites(render);
+    drawCollected(render);
+  }
+#else
   if (!render->rSkipSprites)
     for (sprite = render->sortedSprites; sprite != NULL;
          sprite = sprite->sortNext) {
       render->spritesDrawn++;
       Render_drawSprite(render, sprite);
     }
+#endif
   Perf_end(PERF_SPRITES);
 
   if (app->statPeakSprites < render->spritesDrawn)

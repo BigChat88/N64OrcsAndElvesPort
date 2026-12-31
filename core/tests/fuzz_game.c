@@ -1,6 +1,7 @@
 /* Runs the whole game on the PC, with the console's own resource and save code
  * but no screen or sound, pressing random keys. See fuzz.sh.
  * usage: fuzz_game DATA_DIR SEED SECONDS_OF_GAME_PER_MAP [frames]
+ * With "views" instead it draws every level from everywhere (see allViews).
  * With "frames" it never skips one and prints a checksum of each, to compare the
  * engine as it came (built without OE_N64) with the console's. */
 #include <malloc.h>
@@ -22,6 +23,8 @@ static Applet *theApp;
 
 uint16_t *N64_beginView(uint16_t *fb, int bytes) { (void)bytes; return fb; }
 uint16_t *N64_endView(uint16_t *fb) { return fb; }
+uint16_t *N64_uncachedView(uint16_t *fb) { return fb; }
+void N64_flushCache(void) {}
 void N64_audioPump(void) {}
 void SaveHw_read(uint8_t *b) { memcpy(b, sram, sizeof(sram)); }
 int SaveHw_write(const uint8_t *b, int at, int size) { memcpy(sram + at, b, (size_t)size); return 1; }
@@ -131,6 +134,54 @@ static int continueSaved(Applet *app)
 	return Game_loadState(app->game, 1);
 }
 
+/* "views": a checksum of the view from every open tile of every level in eight
+ * directions, now and then shaking, with the weapon. */
+static void allViews(Applet *app)
+{
+	Canvas *cv = app->canvas;
+	for (int map = 6000; map < 6009; map++) {
+		unsigned long n = 0;
+		skip = 0;
+		Canvas_loadMap(cv, map, 1);
+		for (int k = 1; k < 4000 && (cv->mapId != map || k < 200 || (cv->state != 3 && cv->state != 7)); k++) {
+			if (k % 20 == 0) {
+				Applet_HandleEvent(app, EVT_KEY, AVK_SELECT, 0);
+				Applet_HandleEvent(app, EVT_KEY_RELEASE, AVK_SELECT, 0);
+			}
+			clockMs += 15;
+			Applet_Tick(app);
+		}
+		for (int t = 0; t < 1024; t++)
+			for (int a = 0; a < 1024 && !(app->render->mapFlags[t] & 1); a += 128) {
+				const uint16_t *px = Brew_screen()->px;
+				uint32_t h = 2166136261u;
+				clockMs += 40;
+				app->tickTime = (int32_t)clockMs;
+				cv->shakeX = n % 5 == 0 ? (int)rnd(9) - 4 : 0;
+				cv->shakeY = n % 5 == 0 ? (int)rnd(9) - 4 : 0;
+				if (n % 5 == 0) /* what shaking uncovers keeps the last picture */
+					memset(Brew_screen()->px, 0, SCREEN_W * SCREEN_H * 2);
+				/* also between two tiles and at odd angles */
+				Canvas_renderView(cv, t % 32 * 64 + 32 + (n % 3 == 0 ? (int)rnd(17) - 8 : 0),
+				                  t / 32 * 64 + 32 + (n % 3 == 0 ? (int)rnd(17) - 8 : 0), a + (n % 7 == 0 ? (int)rnd(120) : 0));
+				for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+					h = (h ^ px[i]) * 16777619u;
+				printf("%d %lu %08x\n", map, n++, (unsigned)h);
+				if (getenv("DUMP") && strtoul(getenv("DUMP"), NULL, 10) == (unsigned long)map * 100000 + n - 1) {
+					FILE *f = fopen(getenv("DUMPTO"), "wb");
+					fprintf(f, "P6 %d %d 255\n", SCREEN_W, SCREEN_H);
+					for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+						fputc((px[i] >> 11) << 3, f);
+						fputc((px[i] >> 5 & 63) << 2, f);
+						fputc((px[i] & 31) << 3, f);
+					}
+					fclose(f);
+					exit(0);
+				}
+			}
+	}
+}
+
 int main(int argc, char **argv)
 {
 	static const int keys[] = {AVK_UP, AVK_UP, AVK_UP, AVK_UP, AVK_UP, AVK_SELECT, AVK_SELECT, AVK_SELECT, AVK_SELECT,
@@ -147,6 +198,18 @@ int main(int argc, char **argv)
 	Save_init();
 	app = theApp = App_create(SCREEN_W, SCREEN_H);
 	Applet_HandleEvent(app, EVT_APP_START, 0, 0);
+	if (argc > 4 && !strcmp(argv[4], "views")) {
+		frames = 0;
+		for (int k = 0; k < 1000; k++) {
+			clockMs += 15;
+			Applet_Tick(app);
+#ifndef OE_N64
+			startMenu(app);
+#endif
+		}
+		allViews(app);
+		return 0;
+	}
 	for (int round = 0; round < 20; round++) {
 		uint32_t end = clockMs + (uint32_t)seconds * 1000, next = clockMs, god = clockMs;
 		int map = round ? 6000 + (round / 2 + atoi(argv[2])) % 9 : 0; /* round 0: menus and the start */

@@ -87,12 +87,28 @@ static inline uint16_t *Render_viewPixel(Render *r, int x, int y)
 #define MAX_VIEW_W 320
 #define MAX_VIEW_H 240
 extern int flatGaps; /* a wall left a gap this scheme cannot describe */
-void Render_coverColumn(int x, int top, int bottom);
+typedef struct {
+  int16_t flatTop[MAX_VIEW_W], flatBottom[MAX_VIEW_W];
+  int16_t upperTop[MAX_VIEW_W], upperBottom[MAX_VIEW_W]; /* empty: top == bottom */
+  uint64_t addRows[MAX_VIEW_H]; /* see flushAdd */
+  uint16_t workPalette[256];    /* instead of the one in Render */
+} HotData;
+extern HotData hot;
 /* The rows shake alone leaves open: a letterbox narrows clipY0/clipY1 further. */
 extern int viewOpenY0, viewOpenY1;
 void Render_markFlats(Render *render);
 void Render_beginGaps(Render *render);
-void Render_fillGaps(Render *render);
+/* hidden: per strip of 8 columns the blocks of 8 rows not to draw, or NULL */
+void Render_fillGaps(Render *render, const uint32_t *hidden);
+/* The code run for every wall, sprite and floor row. In a section of their own
+ * the linker puts these functions next to each other: those of one file together
+ * fit in the 16 KB instruction cache, scattered they keep throwing each other out
+ * of it, at up to half the speed. Look at its size after adding to it. */
+#define HOT_CODE __attribute__((section(".text.oe_hot")))
+/* The runs of a 2D sprite, column by column. */
+void Render_beginRuns(Render *render, void *span);
+void Render_drawRun(Render *render, int x, int y, int64_t u, int du, int n);
+void Render_endRuns(Render *render);
 #endif
 
 /* render_span.c: make Render.dib describe Brew_screen() (the original
@@ -105,5 +121,9 @@ void RenderHw_resetTextures(Render *render);
 void RenderHw_beginFrame(Render *render);
 void RenderHw_line(Render *render, const Line *line);
 void RenderHw_billboard(Render *render, int x, int y, int left, int right, int u1, int u2);
+
+#ifndef HOT_CODE
+#define HOT_CODE
+#endif
 
 #endif

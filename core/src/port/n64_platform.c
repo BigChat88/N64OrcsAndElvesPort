@@ -51,6 +51,8 @@ uint16_t *N64_beginView(uint16_t *fb, int bytes)
 	return UncachedAddr(fb);
 }
 
+uint16_t *N64_uncachedView(uint16_t *fb) { return UncachedAddr(fb); }
+void N64_flushCache(void) { data_cache_index_writeback_invalidate(KSEG0_START_ADDR, 8 * 1024); }
 uint16_t *N64_endView(uint16_t *fb) { return CachedAddr(fb); }
 
 /* The RSP turns the engine's RGB565 frame into the display's RGBA5551. */

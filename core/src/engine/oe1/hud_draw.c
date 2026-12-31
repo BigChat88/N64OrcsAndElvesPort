@@ -747,6 +747,23 @@ void Hud_draw(Hud *hud)
 		return;
 #endif
 	Perf_begin(PERF_HUD);
+#ifdef OE_N64
+	{
+		/* The bars write far more than they read: straight to memory, instead of
+		 * loading every cache line they are about to overwrite. */
+		Render *r = hud->app->render;
+		IBitmap *screen = Brew_screen();
+		uint16_t *px = screen->px;
+		uint8_t *dib = r->dib->pBmp;
+		N64_flushCache();
+		screen->px = N64_uncachedView(px);
+		r->dib->pBmp = (uint8_t *)N64_uncachedView((uint16_t *)dib);
+		drawAll(hud);
+		screen->px = px;
+		r->dib->pBmp = dib;
+	}
+#else
 	drawAll(hud);
+#endif
 	Perf_end(PERF_HUD);
 }
