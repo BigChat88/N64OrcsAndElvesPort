@@ -615,9 +615,30 @@ void Hud_drawStatusBar(Hud *hud)
 /* 0x0000cb04 */
 void Hud_draw(Hud *hud)
 {
+#ifdef OE_N64
+	/* The bars write far more than they read: straight to memory, instead of
+	 * loading every cache line they are about to overwrite. */
+	Render *r = g_app->render;
+	IBitmap *screen = Brew_screen();
+	uint16_t *px = screen->px;
+	uint8_t *dib = r->fbDib ? r->fbDib->pBmp : NULL;
+	if (OE_shouldSkipPresent()) /* catching up: nothing of this is shown */
+		return;
+	Perf_begin(PERF_HUD);
+	N64_flushCache();
+	screen->px = N64_uncachedView(px);
+	if (dib)
+		r->fbDib->pBmp = (uint8_t *)N64_uncachedView((uint16_t *)(void *)dib);
+#endif
 	Hud_drawTopBar(hud);
 	Hud_drawOverlays(hud);
 	Hud_drawStatusBar(hud);
+#ifdef OE_N64
+	screen->px = px;
+	if (dib)
+		r->fbDib->pBmp = dib;
+	Perf_end(PERF_HUD);
+#endif
 }
 
 /* 0x0000e71c

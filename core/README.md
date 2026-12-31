@@ -1,8 +1,10 @@
 # core: the engine and the N64 code
 
-- `src/engine/`: the upstream engine. The first commit of the repository is an
-  unmodified copy, so a diff against it shows every change. N64 changes are
-  under `OE_N64`.
+- `src/engine/`: the upstream engines, `oe1` and `oe2`. The first commit of the
+  repository has an unmodified copy of `oe1` and commit 033ea01 one of `oe2`, so a
+  diff against them shows every change. N64 changes are under `OE_N64`. The drawing
+  code that both games share is in `n64_view.h`, `n64_columns.h`, `n64_flats.h` and
+  `n64_gaps.h`.
 - `src/port/`: the console side (display, controller, sound, saves, ROM archive).
 - `tools/pmd2wav.c`: PC tool that decodes the game's QCELP sounds.
 - `tests/`: PC tests and the self-test ROM.
@@ -13,6 +15,7 @@ With libdragon installed and `N64_INST` set:
 ```sh
 git submodule update --init
 make engine      # build/oe1.elf.stripped + .sym, for app/build_rom.py
+make engine GAME=oe2   # the second game, in build_oe2/
 make test        # tests on the PC
 make selftest    # selftest.z64: tests the port on a console, no game needed
 ```
@@ -34,7 +37,7 @@ gcc, and presses random keys through every level (it needs the game's files):
 sh tests/fuzz.sh /tmp/fuzz && /tmp/fuzz GAME_DIR SEED SECONDS_PER_MAP
 ```
 
-The same program can print a checksum of every frame to compare the N64 code with
+`GAME=oe2` builds the second game. The same program can print a checksum of every frame to compare the N64 code with
 the original engine; see the comments in `tests/fuzz.sh` and `tests/fuzz_game.c`.
 Compare a big-endian build: the fast paths assume one.
 

@@ -470,6 +470,7 @@ HOT_CODE int Render_rasterizeWall(Render *render, void *segp) {
           w->y = y;
           w->len = end - y;
           w->tex = texels + (int32_t)(uu >> 12);
+          w->pal = render->curPalette;
           w->f = (int32_t)(uu & 0xfff);
           w->du = du;
         } else

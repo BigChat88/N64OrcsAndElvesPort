@@ -541,10 +541,41 @@ void Canvas_drawStoryScreen(Canvas *canvas) {
   int sw = canvas->screenRect[2], sh = canvas->screenRect[3];
   Graphics_setColor(canvas->graphics, (int)0xff000000);
   Graphics_fillRect(canvas->graphics, 0, 0, sw, sh);
+#ifdef OE_N64
+  /* Multiplying the page onto the scroll takes a tenth of a second: keep the
+   * result while the same page stays up. */
+  static uint16_t *saved;
+  static int savedPage = -1, savedState, savedTime;
+  IBitmap *screen = Brew_screen();
+  int px = canvas->viewRect[0] + (sw >> 1) - 0x58;
+  int py = canvas->viewRect[1] + (sh >> 1) - 0x58;
+  int fits = px >= 0 && py >= 0 && px + 0xb0 <= screen->width &&
+             py + 0xb0 <= screen->height;
+  int known = saved && fits && savedPage == canvas->storyPage &&
+              savedState == canvas->state && g_app->time - savedTime < 1000;
+  savedTime = g_app->time;
+  if (known) {
+    for (int row = 0; row < 0xb0; row++)
+      memcpy(screen->px + (py + row) * screen->pitch + px, saved + row * 0xb0,
+             0xb0 * sizeof(*saved));
+  } else {
+#endif
   Canvas_drawRegion(canvas, &canvas->imgScrollStory, 0, 0, 0xb0, 0xb0, 0,
                     sw >> 1, sh >> 1, 0x30, 0, 0);
   Canvas_drawRegion(canvas, &canvas->imgStoryPages, 0, canvas->storyPage * 0xb0,
                     0xb0, 0xb0, 0, sw >> 1, sh >> 1, 0x30, 0xb, 0);
+#ifdef OE_N64
+    if (!saved)
+      saved = malloc(0xb0 * 0xb0 * sizeof(*saved));
+    if (saved && fits) {
+      for (int row = 0; row < 0xb0; row++)
+        memcpy(saved + row * 0xb0, screen->px + (py + row) * screen->pitch + px,
+               0xb0 * sizeof(*saved));
+      savedPage = canvas->storyPage;
+      savedState = canvas->state;
+    }
+  }
+#endif
 
   int left = (sw >> 1) - 0x58;
   int y = (sh >> 1) + 0x58 - 8;

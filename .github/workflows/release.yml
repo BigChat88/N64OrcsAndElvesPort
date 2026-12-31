@@ -62,9 +62,10 @@ jobs:
             # `engine` target below runs n64sym + n64elfcompress, so build and
             # install those from the pinned submodule into $N64_INST/bin.
             make -C core/libdragon/tools -j"$(nproc)" n64sym-install n64elfcompress-install
-            make -C core          -j"$(nproc)" engine
+            make -C core          -j"$(nproc)" engine GAME=oe1
+            make -C core          -j"$(nproc)" engine GAME=oe2
           '
-          ls -l core/build/oe1.elf.stripped core/build/oe1.elf.sym
+          ls -l core/build/oe1.elf.stripped core/build/oe1.elf.sym core/build_oe2/oe2.elf.stripped core/build_oe2/oe2.elf.sym
 
       - name: Test the port code
         run: sh core/tests/run.sh
@@ -87,6 +88,7 @@ jobs:
           # the CI-built binaries the packer needs
           mkdir -p "$DEST/app/vendor/engine"
           cp core/build/oe1.elf.stripped core/build/oe1.elf.sym "$DEST/app/vendor/engine/"
+          cp core/build_oe2/oe2.elf.stripped core/build_oe2/oe2.elf.sym "$DEST/app/vendor/engine/"
           cp app/vendor/bin/*.exe "$DEST/app/vendor/bin/"
           # provenance
           {

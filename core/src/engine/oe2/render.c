@@ -255,7 +255,57 @@ HOT_CODE int Render_drawLine(Render *render, Line *line) {
  * 64x64 world units. Walls flagged 0xc0010000 run from floorHeight to
  * ceilHeight in 64-unit pieces; above a raised ceiling a second texture
  * (texture2) is used for the top piece. Returns 1 if nothing was drawn. */
-HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
+#ifdef OE_N64
+/* The walls are drawn from far to near, and in the open levels near ones paint
+ * over whole far ones. So they are only looked at first (SCAN): that settles
+ * which columns of each pass the depth test, and the last wall that covers all
+ * that was drawn before it in a column. Then what comes before that one is left
+ * out (REPLAY). Sprites with a wall texture are drawn at once (DIRECT). */
+enum { DIRECT, SCAN, REPLAY };
+#define MAX_WALLS 200
+typedef struct {
+  Line seg; /* projected */
+  uint32_t drawn[MAX_VIEW_W / 32];
+} WallRecord;
+static WallRecord walls[MAX_WALLS];
+static int numWalls, scanning;
+static int16_t doneTop[MAX_VIEW_W], doneBottom[MAX_VIEW_W];
+static uint8_t firstWall[MAX_VIEW_W]; /* earlier ones do not show */
+
+static inline __attribute__((always_inline)) int
+wallColumns(Render *render, Line *seg, const int mode, int number);
+
+HOT_CODE static int drawWall(Render *render, Line *seg) {
+  return wallColumns(render, seg, DIRECT, 0);
+}
+HOT_CODE static int scanWall(Render *render, Line *seg) {
+  if (seg->x2 - seg->x1 <= 0)
+    return 1;
+  if (numWalls == MAX_WALLS || seg->x1 < 0 && (seg->x2 + 0xffff) >> 16 <= 0) {
+    flatGaps |= numWalls == MAX_WALLS; /* draw them the plain way */
+    return 1;
+  }
+  walls[numWalls].seg = *seg;
+  memset(walls[numWalls].drawn, 0, sizeof(walls[0].drawn));
+  if (wallColumns(render, seg, SCAN, numWalls))
+    return 1;
+  numWalls++;
+  return 0;
+}
+HOT_CODE static void replayWalls(Render *render) {
+  for (int i = 0; i < numWalls; i++)
+    wallColumns(render, &walls[i].seg, REPLAY, i);
+}
+
+int Render_rasterizeWall(Render *render, Line *seg) {
+  return scanning ? scanWall(render, seg) : drawWall(render, seg);
+}
+
+static inline __attribute__((always_inline)) int
+wallColumns(Render *render, Line *seg, const int mode, int number) {
+#else
+int Render_rasterizeWall(Render *render, Line *seg) {
+#endif
   int result = 1;
   int dx = seg->x2 - seg->x1;
   int dYdX, dZdX, x, xEnd, frac, z, y;
@@ -291,6 +341,11 @@ HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
 
   tm = &render->wallMap[seg->texture];
   texOfs1 = tm->texelOfs;
+#ifdef OE_N64
+  if (mode == SCAN)
+    drawer = render->spanNone; /* no matter which */
+  else
+#endif
   drawer = Render_setPalette(render, tm->palette, render->shade);
   render->curTexels = render->texelPages + tm->page * TEXEL_PAGE_SIZE;
   if (dual) {
@@ -304,9 +359,7 @@ HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
   }
 
 #ifdef OE_N64
-  /* (two textures: two palettes, and a group of columns has one) */
-  const int plain = !dual && VIEW_SPAN_FN(drawer) == Span_drawNormal;
-  const uint8_t *texels = render->curTexels;
+  const int plain = VIEW_SPAN_FN(drawer) == Span_drawNormal;
   WallGroup group;
   group.slices[0] = group.slices[1] = group.slices[2] = group.slices[3] = 0;
   int lastY = 0, lastDepth = 0, lastStep = 0;
@@ -316,16 +369,22 @@ HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
     int depth, vStep;
     if (y != lastY) { /* divide once for the columns of a wall seen head-on */
       lastY = y;
-      lastDepth = (0x40000000 / y) << 2;
-      lastStep = rdiv64(0x1d4000000LL, y);
+      if (mode != REPLAY)
+        lastDepth = (0x40000000 / y) << 2;
+      if (mode != SCAN)
+        lastStep = 0;
     }
     depth = lastDepth;
-    vStep = lastStep;
-    if (render->columnDepth[x] < depth) {
-      if ((x & 3) == 3)
+    if (mode == REPLAY
+            ? number < firstWall[x] || !(walls[number].drawn[x >> 5] >> (x & 31) & 1)
+            : render->columnDepth[x] < depth) {
+      if (mode != SCAN && (x & 3) == 3)
         drawWallGroup(render, &group, x & ~3);
       continue;
     }
+    if (mode != SCAN && lastStep == 0)
+      lastStep = rdiv64(0x1d4000000LL, y);
+    vStep = lastStep;
     int covTop = 0, covBottom = -1; /* rows this wall drew in the column */
 #else
     int depth = (0x40000000 / y) << 2;
@@ -340,11 +399,17 @@ HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
       if (!(seg->flags & LINE_FLOORCEIL))
         bottom = 0x40;
     }
+#ifdef OE_N64
+    column = mode == SCAN ? 0 : rsmulhi(vStep, z) % 0x75;
+    du = vStep >> 3;
+    if (mode != REPLAY && !(seg->flags & LINE_NO_DEPTH))
+#else
     column = rsmulhi(vStep, z) % 0x75;
     if (render->columnDepth[x] < depth)
       continue;
     du = vStep >> 3;
     if (!(seg->flags & LINE_NO_DEPTH))
+#endif
       render->columnDepth[x] = depth;
     texA = 0x75 * column + texOfs1;
     texB = 0x75 * column + texOfs2;
@@ -393,18 +458,20 @@ HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
 
         BrewLight_span(render, x, screenY, len, y, 0);
 #ifdef OE_N64
-        if (plain && group.slices[x & 3] < MAX_SLICES) {
+        if (mode == SCAN) {
+        } else if (plain && group.slices[x & 3] < MAX_SLICES) {
           WallSlice *w = &group.slice[x & 3][group.slices[x & 3]++];
           w->y = screenY;
           w->len = len;
-          w->tex = texels + (u >> 12);
+          w->tex = render->curTexels + (u >> 12); /* (dual: they alternate) */
+          w->pal = render->curPalette;
           w->f = u & 0xfff;
           w->du = du;
         } else
           SPAN_DRAW(drawer, x, screenY, u, du, len);
         if (covBottom < 0)
           covTop = screenY;
-        else if (covBottom != screenY && render->curLineIdx >= 0)
+        else if (covBottom != screenY && mode == SCAN)
           flatGaps = 1;
         covBottom = screenY + len;
 #else
@@ -428,14 +495,22 @@ HOT_CODE int Render_rasterizeWall(Render *render, Line *seg) {
       }
     }
 #ifdef OE_N64
-    if (covBottom >= 0 && render->curLineIdx >= 0 && x < MAX_VIEW_W)
+    if (mode == SCAN && covBottom >= 0) {
       coverColumn(x, covTop, covBottom);
-    if ((x & 3) == 3)
+      walls[number].drawn[x >> 5] |= 1u << (x & 31);
+      if (covTop <= doneTop[x] && covBottom >= doneBottom[x])
+        firstWall[x] = (uint8_t)number;
+      if (covTop < doneTop[x])
+        doneTop[x] = (int16_t)covTop;
+      if (covBottom > doneBottom[x])
+        doneBottom[x] = (int16_t)covBottom;
+    }
+    if (mode != SCAN && (x & 3) == 3)
       drawWallGroup(render, &group, x & ~3);
 #endif
   }
 #ifdef OE_N64
-  if (xEnd > 0)
+  if (mode != SCAN && xEnd > 0)
     drawWallGroup(render, &group, (xEnd - 1) & ~3);
 #endif
   return result;
@@ -955,9 +1030,18 @@ void Render_renderScene(Render *render) {
     Render_beginGaps(render);
     if (!flatGaps) {
       Perf_begin(PERF_WALLS);
+      for (int x = 0; x < columns; x++) {
+        doneTop[x] = 0x7fff;
+        doneBottom[x] = -1;
+      }
+      numWalls = 0;
+      scanning = 1;
       for (leaf = render->leafSentinel.visNext; leaf != &render->leafSentinel;
            leaf = leaf->visNext)
         Render_drawLeafLines(render, leaf);
+      scanning = 0;
+      if (!flatGaps)
+        replayWalls(render);
       Perf_end(PERF_WALLS);
     }
     Perf_begin(PERF_FLATS);

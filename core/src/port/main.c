@@ -27,7 +27,17 @@
 #include <malloc.h>
 /* Draw the view from every open tile in 8 directions; log the time of each part
  * and the slowest views. */
-#ifndef GAME_OE2
+#ifdef GAME_OE2
+#define NODES cntNodes
+#define WALLS cntWalls
+#define SPRITES cnt1884c[0]
+#define MAP_NAME(r) ""
+#else
+#define NODES nodesVisited
+#define WALLS wallsDrawn
+#define SPRITES spritesDrawn
+#define MAP_NAME(r) (r)->mapName
+#endif
 static void bench(Applet *app)
 {
 	Render *r = app->render;
@@ -47,7 +57,7 @@ static void bench(Applet *app)
 			now = (uint32_t)get_ticks_us();
 			Render_render(r, x, y, app->canvas->viewZ, a);
 			us = (uint32_t)get_ticks_us() - now;
-			if (!r->nodesVisited || r->wallsDrawn < 1)
+			if (!r->NODES || r->WALLS < 1)
 				continue;
 			sum += us;
 			n++;
@@ -62,7 +72,7 @@ static void bench(Applet *app)
 				for (int j = 0; j < 4; j++)
 					top[k].part[j] = Perf_total(j) - before[j];
 				top[k].x = x, top[k].y = y, top[k].a = a;
-				top[k].sprites = r->spritesDrawn, top[k].walls = r->wallsDrawn, top[k].nodes = r->nodesVisited;
+				top[k].sprites = r->SPRITES, top[k].walls = r->WALLS, top[k].nodes = r->NODES;
 			}
 			N64_audioPump();
 		}
@@ -70,7 +80,7 @@ static void bench(Applet *app)
 	if (!n)
 		return;
 	debugf("BENCH map=%d \"%s\" views=%lu avg=%luus over40ms=%lu%% flats=%lu walk=%lu walls=%lu sprites=%lu\n",
-	       (int)app->canvas->mapId, r->mapName, n, (uint32_t)(sum / n), over * 100 / n, part[0] / n, part[1] / n, part[2] / n,
+	       (int)app->canvas->mapId, MAP_NAME(r), n, (uint32_t)(sum / n), over * 100 / n, part[0] / n, part[1] / n, part[2] / n,
 	       part[3] / n);
 	for (int k = 0; k < TOP; k++)
 		debugf("  slow %d,%d,%d: %luus flats=%lu walk=%lu walls=%lu sprites=%lu | %d sprites %d walls %d nodes\n", top[k].x,
@@ -78,9 +88,6 @@ static void bench(Applet *app)
 		       top[k].sprites, top[k].walls, top[k].nodes);
 }
 
-#else
-static void bench(Applet *app) { (void)app; }
-#endif
 
 static void run_script(Applet *app)
 {

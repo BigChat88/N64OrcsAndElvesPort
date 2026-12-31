@@ -758,6 +758,24 @@ void Render_drawImage(Render *render, Image *img, int dx, int dy, int sx,
   }
   dstPitch = render->fbDib->nPitch >> 1;
 
+#ifdef OE_N64
+  /* by rows, as they lie in memory: down the columns every pixel misses the cache */
+  const int opaque = img->transparent == 0;
+  for (j = 0; j < h; j++) {
+    const uint16_t *s = (const uint16_t *)srcBits + rmul(srcPitch, sy + j) + sx;
+    uint16_t *d = (uint16_t *)render->fbDib->pBmp + rmul(dstPitch, dy + j) + dx;
+    if (fn == blend_mul) {
+      for (i = 0; i < w; i++)
+        if (opaque || s[i] != 0xf81f)
+          d[i] = (uint16_t)Color565_mul(d[i], s[i]);
+    } else {
+      for (i = 0; i < w; i++)
+        if (opaque || s[i] != 0xf81f)
+          d[i] = (uint16_t)fn(d[i], s[i], arg);
+    }
+  }
+  return;
+#endif
   for (i = 0; i < w; i++) {
     const uint16_t *s = (const uint16_t *)srcBits + rmul(srcPitch, sy) + sx + i;
     uint16_t *d = (uint16_t *)render->fbDib->pBmp + rmul(dstPitch, dy) + dx + i;

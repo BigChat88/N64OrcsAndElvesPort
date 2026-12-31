@@ -10,6 +10,10 @@
 #include "bar.h"
 #include "moddata.h"
 
+#ifdef OE_N64
+#include "n64_engine.h"
+#endif
+
 static IBitmap *screen;
 #ifndef OE_N64
 static Bar bar;
@@ -100,8 +104,17 @@ int IBITMAP_FillRect(IBitmap *b, const AEERect *rc, NativeColor c, int rop) {
     return SUCCESS;
   if (!b || !clip_rect(&x, &y, &w, &h, b->width, b->height))
     return SUCCESS;
+#ifdef OE_N64
+  uint16_t *px = b->px;
+  if (w * h >= 8192) { /* not through the cache: it would load what is overwritten */
+    N64_flushCache();
+    px = N64_uncachedView(px);
+  }
+#else
+  uint16_t *px = b->px;
+#endif
   for (int j = 0; j < h; j++) {
-    uint16_t *p = b->px + (y + j) * b->pitch + x;
+    uint16_t *p = px + (y + j) * b->pitch + x;
 #ifdef OE_N64
     fill_row(p, w, c);
 #else

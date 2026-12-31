@@ -39,6 +39,7 @@ HOT_CODE static void coverColumn(int x, int top, int bottom) {
 typedef struct {
   int y, len; /* rows */
   const uint8_t *tex;
+  const uint16_t *pal; /* (a wall may have two textures, one above the other) */
   int32_t f, du; /* texel tex[f >> 12], f += du per row */
 } WallSlice;
 typedef struct {
@@ -46,9 +47,10 @@ typedef struct {
   WallSlice slice[4][MAX_SLICES];
 } WallGroup;
 
-HOT_CODE static void wallRows(uint16_t *dst, int stride, const uint16_t *pal,
-                     const WallSlice *w, int from, int to) {
+HOT_CODE static void wallRows(uint16_t *dst, int stride, const WallSlice *w,
+                              int from, int to) {
   const uint8_t *tex = w->tex;
+  const uint16_t *pal = w->pal;
   int32_t du = w->du, f = w->f + rmul(du, from - w->y);
   int n = to - from;
   dst += rmul(stride, from);
@@ -107,7 +109,6 @@ HOT_CODE static void sharedRows(uint16_t *p, int stride, const uint16_t *pal,
 
 /* Draw and empty the group whose first column is x. */
 HOT_CODE static void drawWallGroup(Render *render, WallGroup *g, int x) {
-  const uint16_t *pal = render->curPalette;
   uint16_t *dst = render->framebuffer + x;
   int stride = Render_pitch(render);
   int n = g->slices[0];
@@ -118,7 +119,7 @@ HOT_CODE static void drawWallGroup(Render *render, WallGroup *g, int x) {
     for (int c = 0; c < 4; c++)
       for (int i = 0; i < g->slices[c]; i++) {
         const WallSlice *w = &g->slice[c][i];
-        wallRows(dst + c, stride, pal, w, w->y, w->y + w->len);
+        wallRows(dst + c, stride, w, w->y, w->y + w->len);
       }
     n = 0;
   }
@@ -132,19 +133,20 @@ HOT_CODE static void drawWallGroup(Render *render, WallGroup *g, int x) {
       if (w[c]->y + w[c]->len < to)
         to = w[c]->y + w[c]->len;
     }
-    if (from >= to)
+    if (from >= to || w[0]->pal != w[1]->pal || w[0]->pal != w[2]->pal ||
+        w[0]->pal != w[3]->pal)
       from = to = w[0]->y; /* nothing in common */
     for (int c = 0; c < 4; c++) {
       int end = w[c]->y + w[c]->len;
       if (from == to) {
-        wallRows(dst + c, stride, pal, w[c], w[c]->y, end);
+        wallRows(dst + c, stride, w[c], w[c]->y, end);
       } else {
-        wallRows(dst + c, stride, pal, w[c], w[c]->y, from);
-        wallRows(dst + c, stride, pal, w[c], to, end);
+        wallRows(dst + c, stride, w[c], w[c]->y, from);
+        wallRows(dst + c, stride, w[c], to, end);
       }
     }
     if (from < to) {
-      sharedRows(dst + rmul(stride, from), stride, pal, w, from, to - from);
+      sharedRows(dst + rmul(stride, from), stride, w[0]->pal, w, from, to - from);
     }
   }
   g->slices[0] = g->slices[1] = g->slices[2] = g->slices[3] = 0;
