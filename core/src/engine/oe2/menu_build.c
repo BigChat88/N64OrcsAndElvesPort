@@ -14,7 +14,7 @@
  */
 
 #include "game.h"
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 #include "standalone_bridge.h"
 #endif
 
@@ -756,7 +756,7 @@ static void buildOptions(Menu *menu, MenuSystem *ms, int menuId) {
   }
   menu->volume = app->sndSys->volume;
   Menus_setVolumeItem(menu, ms->numItems++);
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
   String_setLength(&menu->scratch0, 0);
   String_appendCStr_76f0(&menu->scratch0, "Lighting:");
   String_setLength(&menu->scratch1, 0);

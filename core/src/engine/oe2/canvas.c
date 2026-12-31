@@ -460,7 +460,13 @@ void Canvas_backToMain(Canvas *canvas, int load) {
   }
 
   if (canvas->skipIntro == 0) {
+#ifdef OE_N64
+    /* a console has its sound on: no "Enable sounds?", as in the first game */
+    app->sndSys->enabled = 1;
+    MenuSystem_setMenu(app->menuSystem, 3);
+#else
     MenuSystem_setMenu(app->menuSystem, 0x14);
+#endif
     return;
   }
   /* debug start-up: straight into the saved game or the start map */

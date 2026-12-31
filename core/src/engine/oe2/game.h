@@ -33,6 +33,10 @@ void OE_captureWorld(const int16_t *rect);
 void OE_captureRenderedWorld(Render *render);
 void OE_invalidateLighting(void);
 int OE_shouldSkipPresent(void);
+#ifdef OE_N64
+#include "n64_engine.h"
+#define OE_projectileImpact(...) ((void)0)
+#else
 void BrewLight_begin(Render *r);
 void BrewView_begin(Render *r);
 void BrewView_line(Render *r, const Line *line);
@@ -47,6 +51,7 @@ void BrewLight_weapon(Render *r, int x, int y, int count, int blend);
 void BrewLight_tagCaster(Render *r, Sprite *sprite);
 void BrewLight_poseCaster(Render *r, int x, int y, int z, int tile, int frame,
                           int flags, int mode, int scale);
+#endif
 
 /* Engine lifecycle used by main.c (implemented in app.c). */
 Applet *App_create(int screenW, int screenH);

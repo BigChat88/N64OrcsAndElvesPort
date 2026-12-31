@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-build_rom.py -- turn an original Orcs & Elves BREW game into a Nintendo 64 ROM.
+build_rom.py -- turn the original Orcs & Elves BREW games into Nintendo 64 ROMs.
 
-    python build_rom.py                         # input/ -> output/oe1.z64
+    python build_rom.py                         # input/ -> output/oe1.z64, oe2.z64
     python build_rom.py --game X.zip --out Y.z64
 
 Pipeline:
-    1. check orcsandelves.bar / orcsandelves.mod (size and CRC32)
+    1. check the .bar and .mod files (size and CRC32); one ROM for each game found
     2. pmd2wav        QCELP sound resources  -> <id>.wav
     3. audioconv64    <id>.wav               -> snd/<id>.wav64
     4. mkdfs          file tree              -> oe1.dfs
@@ -35,10 +35,16 @@ ROOT = HERE.parent
 CORE = ROOT / "core"
 TOOL_NAMES = ("pmd2wav", "audioconv64", "mkdfs", "n64tool", "ed64romconfig")
 
-# The one supported release (BREW 7.0.41): size, CRC32.
-GAME_FILES = {
-    "orcsandelves.bar": (2099797, 0x063544A5),
-    "orcsandelves.mod": (198280, 0xAC062B45),
+# The one supported release of each game (the first: BREW 7.0.41): size, CRC32.
+GAMES = {
+    "oe1": ("Orcs & Elves", {
+        "orcsandelves.bar": (2099797, 0x063544A5),
+        "orcsandelves.mod": (198280, 0xAC062B45),
+    }),
+    "oe2": ("Orcs & Elves II", {
+        "orcsandelves2.bar": (2130702, 0xAD370C54),
+        "orcsandelves2.mod": (292116, 0x1631C7F1),
+    }),
 }
 
 
@@ -83,14 +89,15 @@ def find_tool(name: str, extra_dir: Path | None) -> Path:
         f"  Linux/macOS: run app/vendor/bin/build-tools.sh")
 
 
-def find_engine(engine_dir: Path | None) -> tuple[Path, Path]:
-    dirs = [engine_dir] if engine_dir else [HERE / "vendor" / "engine", CORE / "build"]
+def find_engine(engine_dir: Path | None, which: str) -> tuple[Path, Path]:
+    build = CORE / ("build" if which == "oe1" else f"build_{which}")
+    dirs = [engine_dir] if engine_dir else [HERE / "vendor" / "engine", build]
     for d in dirs:
-        elf, sym = d / "oe1.elf.stripped", d / "oe1.elf.sym"
+        elf, sym = d / f"{which}.elf.stripped", d / f"{which}.elf.sym"
         if elf.is_file() and sym.is_file():
             return elf, sym
-    die("compiled engine not found (oe1.elf.stripped + oe1.elf.sym).\n"
-        "  Download the release zip, which includes it, or run `make engine` in core/.")
+    die(f"compiled engine not found ({which}.elf.stripped + {which}.elf.sym).\n"
+        f"  Download the release zip, which includes it, or run `make engine GAME={which}` in core/.")
 
 
 # ------------------------------------------------------------------- game files
@@ -111,22 +118,24 @@ def candidates(path: Path):
         yield path.name, path.read_bytes()
 
 
-def load_game(path: Path) -> dict[str, bytes]:
-    found: dict[str, bytes] = {}
+def load_games(path: Path) -> dict[str, dict[str, bytes]]:
+    """The complete games in there: {"oe1": {file name: contents}, ...}."""
+    found: dict[str, dict[str, bytes]] = {}
     seen = []
     for name, blob in candidates(path):
         crc = zlib.crc32(blob)
         seen.append(f"    {name}: {len(blob)} bytes, CRC32 {crc:08x}")
-        for want, sig in GAME_FILES.items():
-            if (len(blob), crc) == sig:
-                found[want] = blob
-    missing = [n for n in GAME_FILES if n not in found]
-    if missing:
-        want = "\n".join(f"    {n}: {GAME_FILES[n][0]} bytes, CRC32 {GAME_FILES[n][1]:08x}"
-                         for n in missing)
-        die(f"game files not found in {path}\n  needed:\n{want}\n  found:\n"
+        for which, (_, files) in GAMES.items():
+            for want, sig in files.items():
+                if (len(blob), crc) == sig:
+                    found.setdefault(which, {})[want] = blob
+    games = {g: found[g] for g in GAMES if len(found.get(g, ())) == len(GAMES[g][1])}
+    if not games:
+        want = "\n".join(f"    {n}: {size} bytes, CRC32 {crc:08x}"
+                         for _, files in GAMES.values() for n, (size, crc) in files.items())
+        die(f"game files not found in {path}\n  needed, the .bar and the .mod of one game or of both:\n{want}\n  found:\n"
             + ("\n".join(seen) or "    (nothing)"))
-    return found
+    return games
 
 
 def data_resources(bar: bytes):
@@ -172,40 +181,16 @@ def build_sounds(bar: bytes, tools: dict[str, Path], work: Path, out: Path) -> i
 
 
 # ----------------------------------------------------------------------- packer
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        description="Build an Orcs & Elves N64 ROM from your own BREW game files.")
-    ap.add_argument("--version", action="version",
-                    version=f"N64OrcsAndElvesPort {project_version()}")
-    ap.add_argument("--game", type=Path, default=ROOT / "input",
-                    help="zip or folder with orcsandelves.bar and .mod (default: input/)")
-    ap.add_argument("--out", type=Path, default=ROOT / "output" / "oe1.z64",
-                    help="output ROM (default: output/oe1.z64)")
-    ap.add_argument("--title", default="Orcs & Elves", help="ROM title (max 20 chars)")
-    ap.add_argument("--savetype", default="sram256k",
-                    help="cartridge save type (default: sram256k)")
-    ap.add_argument("--engine-dir", type=Path,
-                    help="folder with oe1.elf.stripped + oe1.elf.sym "
-                         "(default: app/vendor/engine, then core/build)")
-    ap.add_argument("--tools-dir", type=Path, help="folder with the host tools")
-    ap.add_argument("--no-audio", action="store_true", help="build a silent ROM, fast")
-    ap.add_argument("--script", type=Path,
-                    help="input script for an engine built with SCRIPT=1 (testing)")
-    args = ap.parse_args()
-
-    log(f"N64OrcsAndElvesPort {project_version()}")
-    if not args.game.exists():
-        die(f"{args.game}: not found")
-    elf, sym = find_engine(args.engine_dir)
-    tools = {t: find_tool(t, args.tools_dir) for t in TOOL_NAMES}
-
-    with tempfile.TemporaryDirectory(prefix="oe1-pack-") as tmp:
+def build(which: str, game: dict[str, bytes], out: Path, args, tools: dict[str, Path]) -> None:
+    title = args.title or GAMES[which][0]
+    log(f"\n== {GAMES[which][0]}")
+    elf, sym = find_engine(args.engine_dir, which)
+    with tempfile.TemporaryDirectory(prefix=f"{which}-pack-") as tmp:
         work = Path(tmp)
         fsroot = work / "fs"
         fsroot.mkdir()
 
-        log("[1/4] checking the game files")
-        game = load_game(args.game)
+        log("[1/3] game files")
         for name, blob in game.items():
             (fsroot / name).write_bytes(blob)
         intro = HERE / "vendor" / "fs" / "intro"
@@ -215,24 +200,54 @@ def main() -> None:
             shutil.copyfile(args.script, fsroot / "script.txt")
 
         if args.no_audio:
-            log("[2/4] sounds: skipped (--no-audio)")
+            log("[2/3] sounds: skipped (--no-audio)")
         else:
-            log("[2/4] converting the sounds")
-            n = build_sounds(game["orcsandelves.bar"], tools, work, fsroot / "snd")
+            log("[2/3] converting the sounds")
+            bar = next(blob for name, blob in game.items() if name.endswith(".bar"))
+            n = build_sounds(bar, tools, work, fsroot / "snd")
             log(f"      {n} sounds")
 
-        log("[3/4] packing the file system")
-        dfs = work / "oe1.dfs"
+        log("[3/3] assembling the ROM")
+        dfs = work / f"{which}.dfs"
         run([tools["mkdfs"], dfs, fsroot])
-
-        log("[4/4] assembling the ROM")
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        run([tools["n64tool"], "--title", args.title[:20], "--toc", "--output", args.out,
+        out.parent.mkdir(parents=True, exist_ok=True)
+        run([tools["n64tool"], "--title", title[:20], "--toc", "--output", out,
              "--align", "256", elf, "--align", "8", sym, "--align", "16", dfs])
-        run([tools["ed64romconfig"], "--savetype", args.savetype, args.out])
+        run([tools["ed64romconfig"], "--savetype", args.savetype, out])
+    log(f"OK -> {out}  ({out.stat().st_size / 1024 / 1024:.1f} MiB)")
 
-    log(f"\nOK -> {args.out}  ({args.out.stat().st_size / 1024 / 1024:.1f} MiB)\n"
-        "This ROM contains the game: keep it for yourself.")
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description="Build Orcs & Elves N64 ROMs from your own BREW game files.")
+    ap.add_argument("--version", action="version",
+                    version=f"N64OrcsAndElvesPort {project_version()}")
+    ap.add_argument("--game", type=Path, default=ROOT / "input",
+                    help="zip or folder with the .bar and .mod of one game or both (default: input/)")
+    ap.add_argument("--out", type=Path,
+                    help="output ROM, for one game (default: output/oe1.z64 and output/oe2.z64)")
+    ap.add_argument("--title", help="ROM title (max 20 chars)")
+    ap.add_argument("--savetype", default="sram256k",
+                    help="cartridge save type (default: sram256k)")
+    ap.add_argument("--engine-dir", type=Path,
+                    help="folder with oe1.elf.stripped + oe1.elf.sym, or oe2.* "
+                         "(default: app/vendor/engine, then core/build or core/build_oe2)")
+    ap.add_argument("--tools-dir", type=Path, help="folder with the host tools")
+    ap.add_argument("--no-audio", action="store_true", help="build a silent ROM, fast")
+    ap.add_argument("--script", type=Path,
+                    help="input script for an engine built with SCRIPT=1 (testing)")
+    args = ap.parse_args()
+
+    log(f"N64OrcsAndElvesPort {project_version()}")
+    if not args.game.exists():
+        die(f"{args.game}: not found")
+    tools = {t: find_tool(t, args.tools_dir) for t in TOOL_NAMES}
+    games = load_games(args.game)
+    if args.out and len(games) > 1:
+        die("--out is for one game, and both are there: leave it out, or name one with --game")
+    for which, game in games.items():
+        build(which, game, args.out or ROOT / "output" / f"{which}.z64", args, tools)
+    log("\nA ROM contains the game: keep it for yourself.")
 
 
 if __name__ == "__main__":

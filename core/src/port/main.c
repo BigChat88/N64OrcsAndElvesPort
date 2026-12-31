@@ -7,11 +7,18 @@
 #include "n64_port.h"
 #include "n64_save.h"
 
+#ifdef GAME_OE2
+#define TICK_MS 40
+#define MAX_CATCH_UP 3 /* ticks per drawn frame when drawing is slow */
+#define GAME_TITLE "ORCS & ELVES II"
+#else
 #define TICK_MS 15
+#define MAX_CATCH_UP 4
+#define GAME_TITLE "ORCS & ELVES"
+#endif
 #define KEY_REPEAT_START 320
 #define KEY_REPEAT_RATE 80
 #define KB_AUTOREPEAT 0x40
-#define MAX_CATCH_UP 4 /* ticks per drawn frame when drawing is slow */
 
 #ifdef OE_SCRIPT
 /* Test builds (make SCRIPT=1): play "ms key" lines from rom:/script.txt, where
@@ -20,6 +27,7 @@
 #include <malloc.h>
 /* Draw the view from every open tile in 8 directions; log the time of each part
  * and the slowest views. */
+#ifndef GAME_OE2
 static void bench(Applet *app)
 {
 	Render *r = app->render;
@@ -70,6 +78,10 @@ static void bench(Applet *app)
 		       top[k].sprites, top[k].walls, top[k].nodes);
 }
 
+#else
+static void bench(Applet *app) { (void)app; }
+#endif
+
 static void run_script(Applet *app)
 {
 	static FILE *f;
@@ -78,6 +90,7 @@ static void run_script(Applet *app)
 	static char cmd[32];
 	Canvas *cv = app->canvas;
 	ticks++;
+#ifndef GAME_OE2
 	if (cv->renderEnd != lastRender) {
 		uint32_t d = (uint32_t)(cv->renderEnd - cv->renderStart);
 		lastRender = cv->renderEnd;
@@ -86,6 +99,9 @@ static void run_script(Applet *app)
 		if (d > worst)
 			worst = d;
 	}
+#else
+	(void)lastRender;
+#endif
 	if (!f) {
 		f = fopen("rom:/script.txt", "r");
 		due = Plat_uptimeMs();
@@ -105,16 +121,22 @@ static void run_script(Applet *app)
 		debugf("SHOT state=%d map=%d pos=%d,%d ang=%d hp=%d renders=%lu avg=%lums worst=%lums flats=%dms heap=%dK ticks=%lu\n",
 		       (int)cv->state, (int)cv->mapId, (int)(cv->destX >> 6), (int)(cv->destY >> 6), (int)(cv->destAngle & 0x3ff),
 		       (int)app->player->ce.health, renders, renders ? renderMs / renders : 0, worst,
+#ifdef GAME_OE2
+		       0,
+#else
 		       (int)(app->render->profFlats - app->render->profStart),
+#endif
 		       (int)(mi.uordblks >> 10), ticks);
 		renders = renderMs = worst = 0;
 		Perf_report();
 		wait_ms(2500);
 		Perf_report();
 	} else if (!strcmp(cmd, "verify")) {
+#ifndef GAME_OE2
 		extern int N64_verify, N64_verified, N64_differ, N64_fallbacks;
 		debugf("VERIFY views=%d differ=%d fallbacks=%d\n", N64_verified, N64_differ, N64_fallbacks);
 		N64_verify = 1;
+#endif
 	} else if (!strcmp(cmd, "perf")) {
 		debugf("map=%d pos=%d,%d ang=%d ", (int)cv->mapId, (int)(cv->destX >> 6), (int)(cv->destY >> 6),
 		       (int)(cv->destAngle & 0x3ff));
@@ -128,7 +150,11 @@ static void run_script(Applet *app)
 		debugf("SRAM Config=%d SaveData=%d\n", IFILEMGR_Test(app->fileMgr, "Config") == SUCCESS,
 		       IFILEMGR_Test(app->fileMgr, "SaveData") == SUCCESS);
 	} else if (!strncmp(cmd, "map ", 4)) {
+#ifdef GAME_OE2
+		Canvas_loadMapEx(cv, atoi(cmd + 4), 1);
+#else
 		Canvas_loadMap(cv, atoi(cmd + 4), 1);
+#endif
 	} else {
 		int k = (int)strtol(cmd, NULL, 16);
 		Applet_HandleEvent(app, EVT_KEY, k, 0);
@@ -141,7 +167,16 @@ static void flush_save(Applet *app)
 {
 	static char failed[] = "SAVE FAILED!";
 	if (Save_flush() < 0)
+#ifdef GAME_OE2
+	{
+		String s;
+		String_ctorCStr(&s, failed);
+		Hud_addMessageStrFlags(app->hud, &s, 1);
+		String_dtor(&s, 0);
+	}
+#else
 		Hud_addMessage(app->hud, failed, 1); /* in place of "Game Saved" */
+#endif
 }
 
 int main(void)
@@ -201,7 +236,7 @@ int main(void)
 		}
 		flush_save(app);
 		if (Brew_quitRequested()) /* "Exit" in the menu: nowhere to go but the start */
-			N64_fatal("ORCS & ELVES", "You can turn off the console.\n\nPress RESET to play again.");
+			N64_fatal(GAME_TITLE, "You can turn off the console.\n\nPress RESET to play again.");
 		for (int left = MAX_CATCH_UP; left > 0 && (int32_t)(now - nextTick) >= 0; left--) {
 			nextTick += TICK_MS;
 			N64_setSkipPresent(left > 1 && (int32_t)(now - nextTick) >= 0);

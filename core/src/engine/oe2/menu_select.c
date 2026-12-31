@@ -6,7 +6,7 @@
  */
 
 #include "game.h"
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 #include "standalone_bridge.h"
 #endif
 
@@ -261,7 +261,7 @@ static int selectOptions(Menu *menus, int item)
 			Sound_applyVolume(snd);
 			String_setLength(&ms->items[3].text2, 0);
 			String_appendChar(String_appendInt(&ms->items[3].text2, snd->volume), '%');
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 		} else if (item == 4) {
 			int on = OE_toggleRemastered();
 			String_setLength(&ms->items[4].text2, 0);
@@ -302,7 +302,7 @@ static int selectOptions(Menu *menus, int item)
 			Sound_applyVolume(snd);
 			menus->volume = snd->volume;
 			volumeItem = menus->soundItem;
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 		} else if (item == 3) {
 			int on = OE_toggleRemastered();
 			String_setLength(&ms->items[3].text2, 0);

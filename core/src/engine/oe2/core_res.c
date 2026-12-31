@@ -319,8 +319,14 @@ int Resource_openRaw(InputStream *stream, int resId)
 	size_t size = 0;
 	if (stream->ownsResData != 0 || stream->data != NULL)
 		InputStream_close(stream);
+#ifdef OE_N64
+	/* no resource cache on the console: the stream owns the only copy */
+	p = Brew_takeResource((int16_t)resId, &size);
+	stream->ownsResData = 0;
+#else
 	p = Brew_loadResource((int16_t)resId, &size);
 	stream->ownsResData = p != NULL;
+#endif
 	if (p) {
 		stream->data = (uint8_t *)p;
 		stream->size = (int32_t)size;
@@ -350,6 +356,11 @@ int Resource_open(InputStream *stream, int resId, int loadAll)
 		return Resource_openRaw(stream, (int16_t)resId);
 	if (!Resource_openCompressed(stream, resId))
 		return 0;
+#ifdef OE_N64
+	(void)app;
+	(void)src;
+	return 1; /* already a buffer of its own, with 4 zeroed spare bytes */
+#endif
 	src = stream->data;
 	/* 4 zeroed spare bytes: a truncated save is rejected by its magic checks,
 	 * which read a whole int (the phone just read past the heap block). */

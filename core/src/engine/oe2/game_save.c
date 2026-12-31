@@ -9,7 +9,7 @@
  */
 
 #include "game.h"
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 #include "standalone_bridge.h"
 #endif
 
@@ -625,7 +625,7 @@ int Game_loadConfig(Game *x)
 
 	if (!App_isConfigValid()) {
 		Game_deleteSaveFiles();
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 		OE_loadHostConfig();
 #endif
 		return 0;
@@ -659,7 +659,7 @@ int Game_loadConfig(Game *x)
 		}
 	}
 	InputStream_dtor(&stream, 0);
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 	OE_loadHostConfig();
 #endif
 	return ok;
@@ -699,7 +699,7 @@ void Game_saveConfig(Game *game)
 			Resource_dispose(&os);
 	}
 	OutputStream_dtor(&os, 0);
-#ifdef OE_STANDALONE_BRIDGE
+#if defined(OE_STANDALONE_BRIDGE) && !defined(OE_N64)
 	OE_saveHostConfig();
 #endif
 }

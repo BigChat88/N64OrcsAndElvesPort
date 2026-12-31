@@ -1,21 +1,26 @@
-# Orcs & Elves for the Nintendo 64. Needs libdragon (preview branch): N64_INST.
+# Orcs & Elves I and II for the Nintendo 64. Needs libdragon (preview branch): N64_INST.
+# GAME=oe1 (the first game) or GAME=oe2 (the second).
+GAME ?= oe1
+ifeq ($(GAME),oe2)
+BUILD_DIR ?= build_oe2
+else
 BUILD_DIR ?= build
+endif
 include $(N64_INST)/include/n64.mk
 
-N64_ROM_TITLE = "Orcs & Elves"
 N64_ROM_SAVETYPE = sram256k
 
 # The view is drawn by these three files. Linked next to each other they share the
 # 16 KB instruction cache instead of evicting one another.
-HOT = src/engine/oe1/render.c src/engine/oe1/render_span.c src/engine/oe1/render_sprite.c
-SRC = $(HOT) $(filter-out $(HOT),$(wildcard src/engine/oe1/*.c)) src/engine/moddata.c $(wildcard src/port/*.c)
+HOT = src/engine/$(GAME)/render.c src/engine/$(GAME)/render_span.c src/engine/$(GAME)/render_sprite.c
+SRC = $(HOT) $(filter-out $(HOT),$(wildcard src/engine/$(GAME)/*.c)) src/engine/moddata.c $(wildcard src/port/*.c)
 OBJS = $(SRC:%.c=$(BUILD_DIR)/%.o) $(BUILD_DIR)/src/port/rsp_blit565.o
 
 # int32_t is "long" here and "int" upstream, and the engine mixes
 # both through pointers: allow it, and keep the optimizer from assuming they never alias.
 # -fwrapv, -funsigned-char: the engine is reconstructed ARM code (see upstream).
-CFLAGS += -Isrc/port -Isrc/engine -Isrc/engine/oe1 -Isrc/third_party \
-          -DGAME_OE1=1 -DOE_N64 -DOE_STANDALONE_BRIDGE -fwrapv -funsigned-char
+CFLAGS += -Isrc/port -Isrc/engine -Isrc/engine/$(GAME) -Isrc/third_party \
+          $(if $(filter oe2,$(GAME)),-DGAME_OE2=1,-DGAME_OE1=1) -DOE_N64 -DOE_STANDALONE_BRIDGE -fwrapv -funsigned-char
 $(filter $(BUILD_DIR)/src/engine/%,$(OBJS)): CFLAGS += -w -Wno-error=incompatible-pointer-types -fno-strict-aliasing
 $(BUILD_DIR)/src/port/n64_bar.o: CFLAGS += -Wno-unused-function
 
@@ -29,7 +34,7 @@ ifneq ($(SCRIPT),)
 CFLAGS += -DOE_SCRIPT
 endif
 
-# Engine-only build: build/oe1.elf.stripped + build/oe1.elf.sym, without any
+# Engine-only build: build/$(GAME).elf.stripped + build/$(GAME).elf.sym, without any
 # game data. n64.mk sets the N64 toolchain only for %.z64 targets, so the same
 # assignments are repeated here.
 engine: CC=$(N64_CC)
@@ -41,14 +46,14 @@ engine: CXXFLAGS+=$(N64_CXXFLAGS)
 engine: ASFLAGS+=$(N64_ASFLAGS)
 engine: RSPASFLAGS+=$(N64_RSPASFLAGS)
 engine: LDFLAGS+=$(N64_LDFLAGS)
-engine: $(BUILD_DIR)/oe1.elf.stripped $(BUILD_DIR)/oe1.elf.sym
+engine: $(BUILD_DIR)/$(GAME).elf.stripped $(BUILD_DIR)/$(GAME).elf.sym
 
-$(BUILD_DIR)/oe1.elf: $(OBJS)
+$(BUILD_DIR)/$(GAME).elf: $(OBJS)
 
-$(BUILD_DIR)/oe1.elf.sym: $(BUILD_DIR)/oe1.elf
+$(BUILD_DIR)/$(GAME).elf.sym: $(BUILD_DIR)/$(GAME).elf
 	$(N64_SYM) $< $@
 
-$(BUILD_DIR)/oe1.elf.stripped: $(BUILD_DIR)/oe1.elf
+$(BUILD_DIR)/$(GAME).elf.stripped: $(BUILD_DIR)/$(GAME).elf
 	cp $< $@
 	$(N64_STRIP) -s $@
 	$(N64_ELFCOMPRESS) -o $(dir $@) -c $(N64_ROM_ELFCOMPRESS) $@

@@ -52,27 +52,8 @@ void OE_captureWorld(const int16_t *rect);
 void OE_captureRenderedWorld(Render *render);
 void OE_invalidateLighting(void);
 int OE_shouldSkipPresent(void);
-extern int N64_frameLock; /* show a picture every second field at most (Options) */
-extern int N64_lockedFps;
-#include "n64_perf.h"
 #ifdef OE_N64
-uint16_t *N64_beginView(uint16_t *fb, int bytes);
-uint16_t *N64_endView(uint16_t *fb);
-void N64_flushCache(void); /* write back and forget everything in the data cache */
-uint16_t *N64_uncachedView(uint16_t *fb); /* only while none of it can be in the cache */
-/* Height of the black bars about to be drawn over the view (0: none). */
-extern int N64_letterbox;
-/* 1 when the next present is the last thing the tick does, so that the copy to
- * the screen may go on in the background. */
-extern int N64_presentLater;
-#endif
-#ifdef OE_N64 /* no remastered lighting: compile the per-span hooks away */
-#define BrewLight_begin(...) ((void)0)
-#define BrewLight_floor(...) ((void)0)
-#define BrewLight_span(...) ((void)0)
-#define BrewLight_weapon(...) ((void)0)
-#define BrewLight_tagCaster(...) ((void)0)
-#define BrewLight_poseCaster(...) ((void)0)
+#include "n64_engine.h"
 #else
 void BrewLight_begin(Render *r);
 void BrewLight_floor(Render *r, int x, int y, int u, int v, int du, int dv, int count, int ceiling);

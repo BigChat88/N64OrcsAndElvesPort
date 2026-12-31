@@ -715,12 +715,12 @@ void Render_drawImage(Render *render, Image *img, int dx, int dy, int sx,
  * Whole-view effects
  * ==================================================================== */
 
+/* (whole pixels, not their two bytes: the console is big-endian) */
 static inline uint32_t fb_read(const uint8_t *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+  return *(const uint16_t *)(const void *)p;
 }
 static inline void fb_write(uint8_t *p, uint32_t c) {
-  p[0] = (uint8_t)c;
-  p[1] = (uint8_t)(c >> 8);
+  *(uint16_t *)(void *)p = (uint16_t)c;
 }
 
 /* 0x00018ca4 Darken the 3D view: clamp every channel to `level` (0..255). */

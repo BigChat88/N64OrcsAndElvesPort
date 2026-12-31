@@ -1,9 +1,10 @@
 /*
  * BREW IFileMgr / IFile for the console.
  *
- * The game keeps "Config" and "SaveData" open for random access, so each file
+ * The first game keeps "Config" and "SaveData" (the second one "Config" and
+ * "SD_0".."SD_9") open for random access, so each file
  * lives in RAM while the game runs. The main loop calls Save_flush after every
- * tick, which packs both into SRAM if one was changed: once per save, however
+ * tick, which packs them into SRAM if one was changed: once per save, however
  * many files it touched. Other names ("testfileN" from the free-space check,
  * debug logs) exist in RAM only.
  *
@@ -22,14 +23,22 @@
 #include "n64_save.h"
 #include "zlib.h"
 
-#define NUM_FILES 6
+#ifdef GAME_OE2 /* the player, the start of the level and one file per level */
+#define NUM_SAVED 11
+#define SAVED_NAMES {"Config", "SD_0", "SD_1", "SD_2", "SD_3", "SD_4", "SD_5", "SD_6", "SD_7", "SD_8", "SD_9"}
+#define MAGIC1    "OE264SV1"
+#define MAGIC2    "OE264SV2"
+#else
 #define NUM_SAVED 2
+#define SAVED_NAMES {"Config", "SaveData"}
+#define MAGIC1    "OEN64SV1"
+#define MAGIC2    "OEN64SV2"
+#endif
+#define NUM_FILES (NUM_SAVED + 4)
 #define MAX_FILE  (96 * 1024)
 #define HEADER    12
 #define HEADER2   16
 #define HALF      (SAVE_SRAM_SIZE / 2)
-#define MAGIC1    "OEN64SV1"
-#define MAGIC2    "OEN64SV2"
 
 typedef struct {
 	char name[16]; /* "" = free */
@@ -45,7 +54,7 @@ struct IFile {
 
 static RamFile files[NUM_FILES];
 static IFileMgr fileMgr;
-static const char *const savedNames[NUM_SAVED] = {"Config", "SaveData"};
+static const char *const savedNames[NUM_SAVED] = SAVED_NAMES;
 static uint8_t image[SAVE_SRAM_SIZE] __attribute__((aligned(16)));
 static int dirty;         /* RAM differs from SRAM */
 static int newest = -1;   /* half with the latest save, -1 = neither */
@@ -165,7 +174,10 @@ static int grow(RamFile *f, uint32_t size)
 
 static int is_saved(const char *name)
 {
-	return !strcmp(name, savedNames[0]) || !strcmp(name, savedNames[1]);
+	for (int i = 0; i < NUM_SAVED; i++)
+		if (!strcmp(name, savedNames[i]))
+			return 1;
+	return 0;
 }
 
 /* Pack both files behind the header; `end` is the size of the whole image.

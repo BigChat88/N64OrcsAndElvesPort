@@ -41,6 +41,7 @@ struct IMedia {
 	int channel;               /* mixer channel = Sound channel index */
 	const int16_t *pcm;        /* decoded sound (owned by the PCM cache) */
 	int samples;
+	int resId;                 /* N64: names the wav64 file */
 	int volume;                /* 0..100 (AEE_MAX_VOLUME) */
 	int state;                 /* MM_STATE_READY / MM_STATE_PLAY */
 	Sound *notifyUser;
@@ -59,6 +60,7 @@ typedef struct PcmEntry {
 static PcmEntry pcmCache[256];
 static int pcmCount;
 
+#ifndef OE_N64 /* N64: sounds are streamed from rom:/snd/<id>.wav64 */
 static PcmEntry *pcm_lookup(int resId, const void *data, int size)
 {
 	PcmEntry *e;
@@ -79,6 +81,7 @@ static PcmEntry *pcm_lookup(int resId, const void *data, int size)
 	}
 	return e;
 }
+#endif
 
 void SoundMedia_freeCache(void)
 {
@@ -118,7 +121,11 @@ static void media_setVolume(IMedia *m, int volume)
 static void media_play(IMedia *m)
 {
 	Audio_setVolume(m->channel, m->volume);
+#ifdef OE_N64
+	Audio_playRes(m->channel, RES_SOUND_BASE + m->resId);
+#else
 	Audio_play(m->channel, m->pcm, m->samples, PMD_SAMPLE_RATE, 0);
+#endif
 	m->state = MM_STATE_PLAY;
 }
 
@@ -191,7 +198,9 @@ void Sound_freeChannel(Sound *snd, int ch)
 	SoundChannel *c = &snd->channels[ch];
 	if (c->media)
 		media_release(c->media);
+#ifndef OE_N64
 	free(c->data);
+#endif
 	c->data = NULL;
 	c->media = NULL;
 	c->size = 0;
@@ -263,6 +272,15 @@ int Sound_findFreeChannel(Sound *snd)
 /* 0x00028860  Load sound resource 4000+idx into channel `slot`. */
 void Sound_loadSound(Sound *snd, int slot, int idx)
 {
+#ifdef OE_N64
+	/* the data stays in ROM; the marker keeps the "channel in use" logic */
+	static uint8_t inRom;
+	if (snd->channels[slot].data != NULL)
+		Sound_freeChannel(snd, slot);
+	snd->channels[slot].resId = (int16_t)idx;
+	snd->channels[slot].size = 1;
+	snd->channels[slot].data = &inRom;
+#else
 	InputStream res;
 	if (snd->channels[slot].data != NULL)
 		Sound_freeChannel(snd, slot);
@@ -276,6 +294,7 @@ void Sound_loadSound(Sound *snd, int slot, int idx)
 		snd->channels[slot].data = InputStream_getBuffer(&res);
 	}
 	InputStream_dtor(&res, 0);
+#endif
 }
 
 /* 0x000317d8  New media object for channel ch playing the channel's data. */
@@ -283,7 +302,9 @@ int Sound_createMedia(Sound *snd, int ch)
 {
 	SoundChannel *c = &snd->channels[ch];
 	IMedia *m;
+#ifndef OE_N64
 	PcmEntry *pcm;
+#endif
 	if (c->media) {
 		media_release(c->media);
 		c->media = NULL;
@@ -293,11 +314,15 @@ int Sound_createMedia(Sound *snd, int ch)
 		return 0;
 	/* MM_PARM_CHANNEL_SHARE = 1: the mixer always shares */
 	/* MM_PARM_MEDIA_DATA = {MMD_BUFFER, data, size} */
+#ifdef OE_N64
+	m->resId = c->resId;
+#else
 	pcm = pcm_lookup(c->resId, c->data, c->size);
 	if (pcm) {
 		m->pcm = pcm->pcm;
 		m->samples = pcm->samples;
 	}
+#endif
 	media_setVolume(m, snd->volume);
 	m->notify = Sound_mediaNotify;
 	m->notifyUser = snd->app->sndSys;

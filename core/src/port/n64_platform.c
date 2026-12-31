@@ -247,7 +247,11 @@ static int key_for(int b)
 	case B_START: return AVK_SOFT1;
 	case B_L: return play ? AVK_STAR : 0;
 	case B_R: return play ? AVK_7 : AVK_SOFT2;
+#ifdef GAME_OE2 /* no quick potion menu */
+	case B_CU: return AVK_UP;
+#else
 	case B_CU: return play ? AVK_0 : AVK_UP;    /* quick potion menu */
+#endif
 	case B_CD: return play ? AVK_9 : AVK_DOWN;  /* pass turn */
 	case B_CL: return play ? AVK_1 : AVK_LEFT;  /* strafe */
 	case B_CR: return play ? AVK_3 : AVK_RIGHT;

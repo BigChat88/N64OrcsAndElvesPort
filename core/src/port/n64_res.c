@@ -5,6 +5,12 @@
 #include "n64_bar.h"
 #include "n64_port.h"
 
+#ifdef GAME_OE2
+#define GAME_FILE "orcsandelves2"
+#else
+#define GAME_FILE "orcsandelves"
+#endif
+
 uint8_t *Brew_takeResource(int resId, size_t *size)
 {
 	uint8_t *d = RomBar_load(resId, size);
@@ -21,10 +27,10 @@ int ISHELL_LoadResString(int resId, char *buf, int bufSize)
 int Brew_init(const char *dataDir, int screenW, int screenH)
 {
 	char path[64];
-	snprintf(path, sizeof(path), "%s/orcsandelves.bar", dataDir);
+	snprintf(path, sizeof(path), "%s/" GAME_FILE ".bar", dataDir);
 	if (RomBar_open(path) != 0)
 		return -1;
-	snprintf(path, sizeof(path), "%s/orcsandelves.mod", dataDir);
+	snprintf(path, sizeof(path), "%s/" GAME_FILE ".mod", dataDir);
 	if (ModData_open(&g_mod, path) != 0)
 		return -2;
 	Brew_initScreen(screenW, screenH);
