@@ -172,10 +172,15 @@ int Canvas_handleEvent(Canvas *canvas, int avk)
 	switch (canvas->state) {
 	case ST_LOGOS:
 		action = Canvas_getKeyAction(canvas, avk);
+#ifdef OE_N64 /* there is nowhere to leave to: any of the buttons skips the logo */
+		if (action == ACT_CLEAR || action == ACT_USE || avk == AVK_SOFT1)
+			canvas->f378 = 1;
+#else
 		if (action == ACT_CLEAR)
 			Applet_shutdown(app);
 		else if (action == ACT_USE)
 			canvas->f378 = 1;
+#endif
 		break;
 
 	case ST_MENU:
@@ -415,6 +420,10 @@ int Canvas_handleMenuEvents(Canvas *canvas, int avk)
 		/* in menu 3 only the left soft key backs out */
 		if (app->menuSystem->menu == 3 && avk != AVK_SOFT1)
 			return 1;
+#ifdef OE_N64 /* START picks the item instead of leaving the game */
+		if (app->menuSystem->menu == 3)
+			return MenuSystem_activateItem(app->menuSystem);
+#endif
 		if (app->menu->f4c == 0 && app->menu->thread)
 			Game_freeScriptThread(app->game, app->menu->thread);
 		app->menu->thread = NULL;

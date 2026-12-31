@@ -229,10 +229,12 @@ int Canvas_handleEvent(Canvas *canvas, int avk)
 
 	switch (canvas->state) {
 	case CS_LOGOS:
+#ifndef OE_N64 /* there is nowhere to leave to: the button skips the logo */
 		if (Canvas_getKeyAction(canvas, avk) == ACT_BACK) {
 			Applet_shutdown(canvas->app);
 			return 1;
 		}
+#endif
 		if (avk != AVK_SEND)
 			canvas->keySkip = 1;
 		return 1;

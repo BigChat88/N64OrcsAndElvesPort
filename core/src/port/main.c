@@ -237,7 +237,7 @@ int main(void)
 		flush_save(app);
 		if (Brew_quitRequested()) /* "Exit" in the menu: nowhere to go but the start */
 			N64_fatal(GAME_TITLE, "You can turn off the console.\n\nPress RESET to play again.");
-		for (int left = MAX_CATCH_UP; left > 0 && (int32_t)(now - nextTick) >= 0; left--) {
+		for (int left = MAX_CATCH_UP; left > 0 && (int32_t)(now - nextTick) >= 0 && !Brew_quitRequested(); left--) {
 			nextTick += TICK_MS;
 			N64_setSkipPresent(left > 1 && (int32_t)(now - nextTick) >= 0);
 			N64_finishPresent();

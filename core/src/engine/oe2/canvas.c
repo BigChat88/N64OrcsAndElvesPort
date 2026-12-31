@@ -1069,7 +1069,14 @@ void Canvas_renderView(Canvas *canvas, int x, int y, int angle) {
   Canvas_updateFade(canvas);
 
   if (canvas->state == ST_LOCKPICK) {
+#ifdef OE_N64
+    /* the padlock (other ports draw it later, over the lit world) */
+    Render_draw2DSprite(app->render, 0xd, canvas->lockCorrectHits,
+                        canvas->screenCenterX - 0x2c,
+                        canvas->renderRect[1] + 0x14, 0, 0, 0x100, 0);
+#else
     /* The standalone bridge draws the lock indicator over the lit world. */
+#endif
   } else if (canvas->state != ST_CINEMATIC &&
              app->player->statusEffects[SE_TINT].turns > 0) {
     Render_tintScreen(app->render);

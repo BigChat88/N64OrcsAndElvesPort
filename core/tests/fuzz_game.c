@@ -17,6 +17,14 @@ static uint32_t clockMs = 1000;
 static int skip;
 static uint8_t sram[SAVE_SRAM_SIZE];
 int N64_letterbox, N64_presentLater;
+#ifdef GAME_OE2
+enum { TICK = 40, FIRST_MAP = 1, NUM_MAPS = 8, ST_TRAVEL = 11 };
+#define HEALTH baseCe.health
+#define Canvas_loadMap Canvas_loadMapEx
+#else
+enum { TICK = 15, FIRST_MAP = 6000, NUM_MAPS = 9, ST_TRAVEL = 12 };
+#define HEALTH ce.health
+#endif
 static unsigned long presents;
 static int frames;
 static Applet *theApp;
@@ -29,9 +37,28 @@ void N64_audioPump(void) {}
 void SaveHw_read(uint8_t *b) { memcpy(b, sram, sizeof(sram)); }
 int SaveHw_write(const uint8_t *b, int at, int size) { memcpy(sram + at, b, (size_t)size); return 1; }
 int OE_shouldSkipPresent(void) { return skip; }
-void OE_captureWorld(const int16_t *r) { (void)r; }
+void OE_captureWorld(const int16_t *r)
+{
+	(void)r;
+#if defined(GAME_OE2) && !defined(OE_N64) /* the padlock, left to this hook by the original */
+	if (theApp && theApp->canvas->state == 0x13)
+		Render_draw2DSprite(theApp->render, 0xd, theApp->canvas->lockCorrectHits, theApp->canvas->screenCenterX - 0x2c,
+		                    theApp->canvas->renderRect[1] + 0x14, 0, 0, 0x100, 0);
+#endif
+}
 void OE_captureRenderedWorld(Render *r) { (void)r; }
 void OE_invalidateLighting(void) {}
+#if defined(GAME_OE2) && !defined(OE_N64)
+void OE_projectileImpact(const GameSprite *m, int f) { (void)m; (void)f; }
+void OE_loadHostConfig(void) {}
+void OE_saveHostConfig(void) {}
+int OE_isRemastered(void) { return 0; }
+void BrewView_begin(Render *r) { (void)r; }
+void BrewView_line(Render *r, const Line *l) { (void)r; (void)l; }
+void BrewView_sprite(Render *r, int s, int f, int x, int y, int a, int b, int c, int d) { (void)r; (void)s; (void)f; (void)x; (void)y; (void)a; (void)b; (void)c; (void)d; }
+void BrewView_effect(Render *r, int t, int v) { (void)r; (void)t; (void)v; }
+int OE_toggleRemastered(void) { return 0; }
+#endif
 uint32_t Plat_uptimeMs(void) { return clockMs; }
 void Plat_delay(uint32_t ms) { clockMs += ms; }
 int Plat_isMinimized(void) { return 0; }
@@ -49,7 +76,7 @@ void Plat_present(const uint16_t *fb, int pitch)
 	printf("%lu %u %08x", presents, (unsigned)clockMs, (unsigned)h);
 	if (theApp)
 		printf(" map %d state %d pos %d,%d hp %d", (int)theApp->canvas->mapId, (int)theApp->canvas->state,
-		       (int)theApp->canvas->viewX, (int)theApp->canvas->viewY, (int)theApp->player->ce.health);
+		       (int)theApp->canvas->viewX, (int)theApp->canvas->viewY, (int)theApp->player->HEALTH);
 	printf("\n");
 	if (frames && getenv("DUMP") && presents == strtoul(getenv("DUMP"), NULL, 10)) {
 		FILE *f = fopen(getenv("DUMPTO"), "wb");
@@ -103,10 +130,17 @@ void BrewLight_poseCaster(Render *r, int x, int y, int z, int t, int f, int fl, 
 /* The console answers "Enable sounds?" by itself. */
 static void startMenu(Applet *app)
 {
+#ifdef GAME_OE2
+	if (app->menuSystem->menu == 0x14) {
+		app->sndSys->enabled = 1;
+		MenuSystem_setMenu(app->menuSystem, 3);
+	}
+#else
 	if (app->menuSystem->menuId == 0xe) {
 		app->sound->enabled = 1;
 		MenuSystem_setMenu(app->menuSystem, 1);
 	}
+#endif
 }
 #endif
 
@@ -120,6 +154,10 @@ static unsigned rnd(unsigned n) /* the same on every machine */
 /* Switch the console off and on and continue from the save, if there is one. */
 static int continueSaved(Applet *app)
 {
+#ifdef GAME_OE2
+	Save_init();
+	return App_hasSaveData(app) && Game_loadSaveGame(app->game, 1);
+#else
 	uint8_t map[2] = {0, 0};
 	IFile *f;
 	Save_init();
@@ -132,6 +170,7 @@ static int continueSaved(Applet *app)
 	if (!map[0] || !map[1]) /* no player in it yet */
 		return 0;
 	return Game_loadState(app->game, 1);
+#endif
 }
 
 /* "views": a checksum of the view from every open tile of every level in eight
@@ -139,7 +178,7 @@ static int continueSaved(Applet *app)
 static void allViews(Applet *app)
 {
 	Canvas *cv = app->canvas;
-	for (int map = 6000; map < 6009; map++) {
+	for (int map = FIRST_MAP; map < FIRST_MAP + NUM_MAPS; map++) {
 		unsigned long n = 0;
 		skip = 0;
 		Canvas_loadMap(cv, map, 1);
@@ -148,7 +187,7 @@ static void allViews(Applet *app)
 				Applet_HandleEvent(app, EVT_KEY, AVK_SELECT, 0);
 				Applet_HandleEvent(app, EVT_KEY_RELEASE, AVK_SELECT, 0);
 			}
-			clockMs += 15;
+			clockMs += TICK;
 			Applet_Tick(app);
 		}
 		for (int t = 0; t < 1024; t++)
@@ -156,9 +195,15 @@ static void allViews(Applet *app)
 				const uint16_t *px = Brew_screen()->px;
 				uint32_t h = 2166136261u;
 				clockMs += 40;
+#ifdef GAME_OE2
+				app->time = (int32_t)clockMs;
+				app->render->shakeEndTime = n % 5 == 0 ? (int32_t)clockMs + 1 : 0;
+				app->render->shakeIntensity = 4;
+#else
 				app->tickTime = (int32_t)clockMs;
 				cv->shakeX = n % 5 == 0 ? (int)rnd(9) - 4 : 0;
 				cv->shakeY = n % 5 == 0 ? (int)rnd(9) - 4 : 0;
+#endif
 				if (n % 5 == 0) /* what shaking uncovers keeps the last picture */
 					memset(Brew_screen()->px, 0, SCREEN_W * SCREEN_H * 2);
 				/* also between two tiles and at odd angles */
@@ -201,7 +246,7 @@ int main(int argc, char **argv)
 	if (argc > 4 && !strcmp(argv[4], "views")) {
 		frames = 0;
 		for (int k = 0; k < 1000; k++) {
-			clockMs += 15;
+			clockMs += TICK;
 			Applet_Tick(app);
 #ifndef OE_N64
 			startMenu(app);
@@ -211,12 +256,17 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	for (int round = 0; round < 20; round++) {
+#ifdef GAME_OE2 /* SAVEALL: keep the state of every level, the largest save there is */
+		if (getenv("SAVEALL") && round > 1 && app->canvas->mapId >= 1 && app->canvas->mapId <= 7 && app->canvas->state == 3)
+			Game_saveState(app->game, app->canvas->mapId, app->canvas->mapId, app->canvas->destX, app->canvas->destY,
+			               app->canvas->destAngle, app->canvas->prevX, app->canvas->prevY, 3);
+#endif
 		uint32_t end = clockMs + (uint32_t)seconds * 1000, next = clockMs, god = clockMs;
-		int map = round ? 6000 + (round / 2 + atoi(argv[2])) % 9 : 0; /* round 0: menus and the start */
-		while (map && app->canvas->state == 12) { /* the travel map is only left through its end */
+		int map = round ? FIRST_MAP + (round / 2 + atoi(argv[2])) % NUM_MAPS : 0; /* round 0: menus and the start */
+		while (map && app->canvas->state == ST_TRAVEL) { /* the travel map is only left through its end */
 			Applet_HandleEvent(app, EVT_KEY, AVK_SELECT, 0);
 			Applet_HandleEvent(app, EVT_KEY_RELEASE, AVK_SELECT, 0);
-			clockMs += 15;
+			clockMs += TICK;
 			Applet_Tick(app);
 		}
 		if (map) {
@@ -243,6 +293,12 @@ int main(int argc, char **argv)
 					menuTicks = 0;
 				if (rnd(150) == 0)
 					k = AVK_SOFT1;
+#ifdef GAME_OE2 /* do not leave the game */
+				if (app->canvas->state == 2 && (app->menuSystem->menu == 0xd || app->menuSystem->menu == 0x76))
+					k = AVK_CLR;
+				if (app->canvas->state == 0 && k == AVK_CLR)
+					k = AVK_SELECT;
+#endif
 				Applet_HandleEvent(app, EVT_KEY, k, rnd(6) ? 0 : 0x40);
 				Applet_HandleEvent(app, EVT_KEY_RELEASE, k, 0);
 				next = clockMs + 60 + rnd(400);
@@ -251,13 +307,13 @@ int main(int argc, char **argv)
 				return printf("quit from the menu in round %d\n", round), 0;
 			do {
 				skip = behind > 1;
-				clockMs += 15;
+				clockMs += TICK;
 				Applet_Tick(app);
 				Save_flush();
 #ifndef OE_N64
 				startMenu(app);
 #endif
-			} while (--behind > 0);
+			} while (--behind > 0 && !Brew_quitRequested());
 			skip = 0;
 		}
 		printf("round %d: map %d state %d pos %d,%d presents %lu heap %dK\n", round, (int)app->canvas->mapId,
